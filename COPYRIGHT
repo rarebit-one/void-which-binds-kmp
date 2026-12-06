@@ -3,8 +3,15 @@ Copyright (C) 2026 Rarebit One
 This repository holds two things under two licences.
 
 - The Void-Which-Binds client library (everything outside androidApp/, iosApp/
-  and desktopApp/, published as one.rarebit.voidwhichbinds:void-which-binds-client)
-  is licensed under the Apache License, Version 2.0. See LICENSE and NOTICE.
+  and desktopApp/, published as one.rarebit.voidwhichbinds:void-which-binds-client
+  and one.rarebit.voidwhichbinds:void-which-binds-custody-android) is licensed
+  under the Apache License, Version 2.0. See LICENSE and NOTICE.
 - Cruciform, the first-party authenticator app, in androidApp/, iosApp/ and
   desktopApp/, is licensed under the GNU Affero General Public License,
   version 3. See the LICENSE file in each of those folders.
+
+Provenance. custody-android/ was moved here from the heyarr Android app
+(heyarr-kmp's androidApp/, published under the GNU Affero General Public
+License, version 3) by way of a copy in mnemosyne-kmp. Rarebit One is the sole
+copyright holder of that code and licenses it here under the Apache License,
+Version 2.0, as part of this library.

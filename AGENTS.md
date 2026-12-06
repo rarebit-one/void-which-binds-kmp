@@ -140,6 +140,8 @@ iOS targets compile only on **macOS**. Details: `docs/agents/build-and-test.md`.
 ./gradlew compileKotlinIosSimulatorArm64 iosSimulatorArm64Test      # iOS (macOS only)
 ./gradlew assembleVoidWhichBindsXCFramework      # → build/XCFrameworks/{debug,release}/VoidWhichBinds.xcframework
 ./gradlew ktlintCheck detekt              # lint (baselined: only NEW findings fail)
+./gradlew :custody-android:testDebugUnitTest :custody-android:assembleRelease   # shared app custody
+scripts/check-custody-publication.sh      # what a consuming app resolves from the custody artifact
 ```
 
 CI (`.github/workflows/test.yml`) runs all of the above except the XCFramework assembly. Lint findings
@@ -149,7 +151,18 @@ baselines. Go-vector byte comparisons only hold where Ed25519 signing is
 deterministic (not CryptoKit on iOS).
 
 Published as `one.rarebit.voidwhichbinds:void-which-binds-client` (GitHub Packages) by
-`.github/workflows/publish.yml` on a `v*` tag, which must equal `version` in `build.gradle.kts`. The
+`.github/workflows/publish.yml` on a `v*` tag, which must equal `version` in `build.gradle.kts`.
+The same tag publishes `one.rarebit.voidwhichbinds:void-which-binds-custody-android` at the same
+version: `custody-android/`, the Android device custody the relying-party apps share (#156).
+
+## `custody-android/`: an installed app's identity is not ours to rename
+
+`CustodyProfile` holds, per relying-party app, the state dir under `filesDir`, the signing-key
+alias, the secret-wrap alias prefix and the pairing scheme its enrolled phones already use (table
+in [`custody-android/README.md`](custody-android/README.md)). Changing one forces every enrolled
+phone of that app to pair in again. Never derive them from a package name, never "tidy" them, and
+keep the tests that open an installed layout for each profile. App-specific code (enrolment
+controllers, foreground services, transports, UI, manifests) stays in the apps. The
 Cruciform APK is released separately on `app-v*` tags (`.github/workflows/release.yml`), and
 Cruciform for the desktop (`desktopApp/`, Linux app-image tarballs with `install.sh`, which
 registers the `void-which-binds:` scheme) on `desktop-v*` tags (`release-desktop.yml`).

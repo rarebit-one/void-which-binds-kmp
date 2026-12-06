@@ -1,0 +1,56 @@
+{
+  "note": "Cross-language golden vectors (gen2, ADR-0022): void-which-binds-go v0.19.0 encryption sealed the wraps (public encryption.Seal, a fresh ephemeral per wrap, under the gen2 wrap label) and encrypted the contents (unchanged from gen1: change encryption has no label); Kotlin void-which-binds-client VoidbindEncryption must unwrap/decrypt to the recorded space_key/plaintext.",
+  "wrap_info": "void-which-binds/space-key-wrap/v1",
+  "wraps": [
+    {
+      "name": "device-a",
+      "recipient_seed_hex": "0101020304050607080910111213141516171819202122232425262728293031",
+      "recipient_pub": "x25519:c1e0c8f5681ecdbdfeed4aaa5499ce9754d0f4719a9e0c1781cd78fed23da714",
+      "recipient_pub_hex": "c1e0c8f5681ecdbdfeed4aaa5499ce9754d0f4719a9e0c1781cd78fed23da714",
+      "space_key_hex": "a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf",
+      "wrapped_b64": "zWXHNJ2/0qr6q411lBQhYXuEM4aaACoF0qCUXZouESxNzZaXWT707tgKI9P9fzMSokWYitR0MC8xJ8pA7rckeW4tHDtuYyNeRGp/xCEeri298e3FdWrYnSjMj0qMlqH5HhZC7KXS4qs="
+    },
+    {
+      "name": "device-b",
+      "recipient_seed_hex": "2121222324252627282930313233343536373839404142434445464748495051",
+      "recipient_pub": "x25519:a542ecaede9d96396c95569a7c6b7a4b7f6583235ca583743dc506c2376e6674",
+      "recipient_pub_hex": "a542ecaede9d96396c95569a7c6b7a4b7f6583235ca583743dc506c2376e6674",
+      "space_key_hex": "0000000000000000000000000000000000000000000000000000000000000001",
+      "wrapped_b64": "917RX1Z6qbxGxLuO3pfCQEzJkZzgpVEMhtkZI3KFMQhi5vr5xyLnDjUzegGmjdEV2cPc8lQB8imnU8ypCr++gz6qG4YEMByXdUutEu2lz9bMZbG0v+ObtbrEUnbdXKVVWbHmkcG6ftU="
+    },
+    {
+      "name": "recovery-key",
+      "recipient_seed_hex": "aa00112233445566778899aabbccddeeff00112233445566778899aabbccddee",
+      "recipient_pub": "x25519:e22ac1910a42a8e6120f161cb1fc96433d5e2daf609d72823a3858cc92301f7c",
+      "recipient_pub_hex": "e22ac1910a42a8e6120f161cb1fc96433d5e2daf609d72823a3858cc92301f7c",
+      "space_key_hex": "fffefdfcfbfaf9f8f7f6f5f4f3f2f1f0efeeedecebeae9e8e7e6e5e4e3e2e1e0",
+      "wrapped_b64": "MO64HjuiS8W6lNtL+7dpUfPL9RQ+H2bqXhansdw/GxrQCd0cel+U2ilEjEGOf7vwEFuhXmOPP7wr3fRXx1+VGb8PRQGukYYJ9EGx01uK7mBOSqn084UxaLDiFT69Olf+fW3RruzmWm8="
+    }
+  ],
+  "contents": [
+    {
+      "name": "empty",
+      "space_key_hex": "a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf",
+      "plaintext_b64": "",
+      "content_b64": "6s0SyTNdQZ5QalRuwcU2M95kHBE0KdmT1XjYa6GXl5qMw72+B6jdDw=="
+    },
+    {
+      "name": "one-byte",
+      "space_key_hex": "a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf",
+      "plaintext_b64": "YQ==",
+      "content_b64": "v8cWqcvb3+ExvqqCCeL/ZDvB80X7Jdwle0msuINv42yjPVPYDrVvDMw="
+    },
+    {
+      "name": "playlist-change",
+      "space_key_hex": "a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf",
+      "plaintext_b64": "YSBwbGF5bGlzdCBjaGFuZ2U6IGFkZCBpdGVtLCBwb3NpdGlvbiAz",
+      "content_b64": "0HMDNMJUuBV7luMa7P/kR9XID/GpyFJ1yJXA6RoDlaOXqsVOgOffzj+ieyG8GoAS1jG0gyeTa1x/7MvdhsUXztEsaDjILMX9D1XwNjG8fQ=="
+    },
+    {
+      "name": "binary-32",
+      "space_key_hex": "a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf",
+      "plaintext_b64": "//79/Pv6+fj39vX08/Lx8O/u7ezr6uno5+bl5OPi4eA=",
+      "content_b64": "fl+wPQQbwZg22+yqyHNA34UzcDhdbk8QzJ/qH7ejqMGgYEPk2Cz21nkdW5+u2RYJqt43OXaViODt/QRmCd9r8B229jEfjMnu"
+    }
+  ]
+}
