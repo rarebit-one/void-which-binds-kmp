@@ -1,10 +1,8 @@
 package one.rarebit.cruciform.domain
 
-import android.security.keystore.KeyPermanentlyInvalidatedException
 import one.rarebit.voidwhichbinds.AuthenticationRequiredException
 import one.rarebit.voidwhichbinds.DeviceKeyStore
 import one.rarebit.voidwhichbinds.DeviceKeyStoreException
-import javax.crypto.AEADBadTagException
 
 /**
  * The device signing key as [DeviceVoidbindEngine] uses it: a public key, a signature,
@@ -134,7 +132,7 @@ class HardwareDeviceKeys(private val alias: String = DEFAULT_ALIAS) : DeviceKeys
         val ks = try {
             DeviceKeyStore.open(alias)
         } catch (e: DeviceKeyStoreException) {
-            throw refusal("the device key cannot be opened", e)
+            throw custodyRefusal("the device key cannot be opened", e, custody())
         }
         return signing(ks)
     }
@@ -146,7 +144,12 @@ class HardwareDeviceKeys(private val alias: String = DEFAULT_ALIAS) : DeviceKeys
             throw e
         } catch (e: DeviceKeyStoreException) {
             // Refused over a key that is (or may be) there, or the new key could not be written.
-            throw refusal("no new device key was made", e, whenNone = CustodyLostException.Reason.KEY_UNAVAILABLE)
+            throw custodyRefusal(
+                "no new device key was made",
+                e,
+                custody(),
+                whenNone = CustodyLostException.Reason.KEY_UNAVAILABLE,
+            )
         }
         return signing(ks)
     }
@@ -156,25 +159,15 @@ class HardwareDeviceKeys(private val alias: String = DEFAULT_ALIAS) : DeviceKeys
     private fun signing(ks: DeviceKeyStore) = object : DeviceSigningKey {
         override val publicKey: ByteArray get() = ks.publicKey().bytes
 
-        // Anything but "authenticate first" is custody: lost when the key is gone or the
-        // keystore refused it for good, otherwise a retry. (TooGeneric: any provider failure.)
+        // Anything but "authenticate first" is custody, named as custody-android names it
+        // (signingFailure). (TooGeneric: any provider failure.)
         @Suppress("TooGenericExceptionCaught")
         override fun sign(message: ByteArray): ByteArray = try {
             ks.sign(message)
         } catch (e: AuthenticationRequiredException) {
             throw e
         } catch (e: Exception) {
-            val permanent = generateSequence<Throwable>(e) { it.cause }
-                .any { it is KeyPermanentlyInvalidatedException || it is AEADBadTagException }
-            throw if (permanent) {
-                CustodyLostException(
-                    CustodyLostException.Reason.KEY_UNDECRYPTABLE,
-                    "the keystore refused the device key",
-                    e,
-                )
-            } else {
-                refusal("signing with the device key failed", e)
-            }
+            throw signingFailure(e, custody(), PlatformKeystoreErrors.Android)
         }
 
         override fun backing(): HardwareBacking = when (ks.securityLevel()) {
@@ -182,21 +175,6 @@ class HardwareDeviceKeys(private val alias: String = DEFAULT_ALIAS) : DeviceKeys
             DeviceKeyStore.SecurityLevel.TEE -> HardwareBacking.TEE
             DeviceKeyStore.SecurityLevel.SOFTWARE -> HardwareBacking.SOFTWARE
         }
-    }
-
-    /** What a failed step means, read from the custody it left behind (still PRESENT: a retry). */
-    private fun refusal(
-        what: String,
-        cause: Throwable,
-        whenNone: CustodyLostException.Reason = CustodyLostException.Reason.KEY_MISSING,
-    ): CustodyLostException {
-        val state = custody()
-        val reason = when (state) {
-            DeviceCustody.PRESENT -> CustodyLostException.Reason.KEY_UNAVAILABLE
-            DeviceCustody.NONE -> whenNone
-            else -> state.lostReason() ?: CustodyLostException.Reason.KEY_UNAVAILABLE
-        }
-        return CustodyLostException(reason, "$what ($state)", cause)
     }
 
     companion object {

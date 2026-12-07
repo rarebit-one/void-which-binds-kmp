@@ -119,8 +119,12 @@ class DeviceVoidbindEngine(
     // The per-RP approval policy + audit trail. Pure commonMain brain; [policyStore]
     // supplies persistence. It records consent AROUND the unchanged hardware signature.
     private val policy = ApprovalPolicyManager(policyStore, policyStore, clock)
-    private val custody =
-        CustodyGate(deviceKeys, store::isProvisioned, CustodyFailureLog(custodyFailures, clock, thisProcess))
+    private val custody = CustodyGate(
+        deviceKeys,
+        hasIdentity = store::isProvisioned,
+        log = CustodyFailureLog(custodyFailures, clock, thisProcess),
+        hasRecoveryCopy = store::hasUserKey,
+    )
     private val renewal = MembershipRenewal(custody::key, clock, ::dateLabel)
     private val recovery = RecoveryCopy(store, biometric, clock, ::dateLabel)
     private val _identity = MutableStateFlow<IdentityState>(IdentityState.Loading)
@@ -144,13 +148,16 @@ class DeviceVoidbindEngine(
 
     override suspend fun resetDevice(): EngineResult<Unit> = ioResult("Couldn't set this phone up again.") {
         // Decided on the state NOW, never on what a screen showed earlier: a confirmation
-        // opened on a lost key and confirmed after the key came back resets nothing.
-        _identity.value = loadState()
+        // opened on a lost key and confirmed after the key came back (or signed) resets nothing.
+        _identity.value = custody.forReset(loadState())
         if (!IdentityState.resetAllowed(_identity.value)) return@ioResult notYetFailure(NOTHING_TO_RESET)
         pendingLogin = null
         pendingJoin = null
         pendingAuthorization = null
-        custody.reset(store::discardDevice)
+        custody.reset {
+            store.discardDevice()
+            policyStore.clearPolicies() // a new identity asks consent again for every site
+        }
         _identity.value = loadState()
         EngineResult.Ready(Unit)
     }

@@ -56,6 +56,9 @@ class CustodyFailureLog(
         return persistent()
     }
 
+    /** Whether a reset may be offered now, without counting a failure. */
+    fun offersReset(): Boolean = persistent()
+
     /** The device key signed (or custody was reset): the run of failures is over. */
     fun clear() {
         if (store.firstSeenAt != 0L) store.firstSeenAt = 0L

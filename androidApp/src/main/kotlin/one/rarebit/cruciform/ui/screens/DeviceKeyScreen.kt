@@ -36,6 +36,7 @@ import one.rarebit.cruciform.domain.CustodyLostException
 import one.rarebit.cruciform.domain.IdentityState
 import one.rarebit.cruciform.ui.components.DangerButton
 import one.rarebit.cruciform.ui.components.IconCircle
+import one.rarebit.cruciform.ui.components.OutlineButton
 import one.rarebit.cruciform.ui.components.PrimaryButton
 import one.rarebit.cruciform.ui.components.ScreenPadding
 import one.rarebit.cruciform.ui.components.VSpace
@@ -45,7 +46,9 @@ import one.rarebit.cruciform.ui.theme.VbColors
  * This phone's device key cannot be used (#161). Cruciform never makes a new key behind the
  * user's back: a lost key ([IdentityState.CustodyLost]) says so and offers "Set up again"; an
  * unreachable one ([IdentityState.CustodyUnavailable]) offers "Try again", and a reset only past
- * the bounded way out. Either reset runs only after the confirmation below.
+ * the bounded way out. Either reset runs only after the confirmation below. A recovery copy kept on
+ * the phone is sealed apart from the device key, so it usually still opens: it is offered first
+ * ([onShowRecovery]), because the reset deletes it.
  */
 @Composable
 fun DeviceKeyScreen(
@@ -53,12 +56,14 @@ fun DeviceKeyScreen(
     busy: Boolean,
     note: String?,
     onRetry: () -> Unit,
+    onShowRecovery: () -> Unit,
     onReset: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var confirming by remember { mutableStateOf(false) }
     val lost = state as? IdentityState.CustodyLost
     val canReset = IdentityState.resetAllowed(state)
+    val holdsCopy = holdsRecoveryCopy(state)
 
     if (confirming && canReset) {
         AlertDialog(
@@ -71,14 +76,7 @@ fun DeviceKeyScreen(
             },
             dismissButton = { TextButton(onClick = { confirming = false }) { Text("Cancel") } },
             title = { Text("Set this phone up again?") },
-            text = {
-                Text(
-                    "This deletes this phone's device key and its copy of your identity, including any " +
-                        "recovery copy kept here. It can't be undone. Afterwards, add this phone from another " +
-                        "of your devices, or restore with your written recovery secret. Your other devices keep " +
-                        "listing this phone until you remove it from one of them.",
-                )
-            },
+            text = { Text(resetWarning(holdsCopy)) },
         )
     }
 
@@ -126,11 +124,40 @@ fun DeviceKeyScreen(
             PrimaryButton("Try again", onClick = onRetry, enabled = !busy, modifier = Modifier.fillMaxWidth())
             VSpace(12)
         }
+        if (holdsCopy) {
+            OutlineButton(
+                "Show recovery secret",
+                onClick = onShowRecovery,
+                enabled = !busy,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            VSpace(12)
+        }
         if (canReset) {
             val label = if (lost != null) "Set up again" else "Reset this phone"
             DangerButton(label, onClick = { confirming = true }, enabled = !busy, modifier = Modifier.fillMaxWidth())
         }
     }
+}
+
+/** Whether a custody [state] still has a recovery copy on the phone to offer. */
+private fun holdsRecoveryCopy(state: IdentityState): Boolean = when (state) {
+    is IdentityState.CustodyLost -> state.holdsRecoverySecret
+    is IdentityState.CustodyUnavailable -> state.holdsRecoverySecret
+    else -> false
+}
+
+/** What the reset deletes, said plainly: past it, only the written secret or another device remains. */
+private fun resetWarning(holdsCopy: Boolean): String {
+    val copy = if (holdsCopy) {
+        "The recovery copy kept on this phone is deleted too: write it down first with \"Show recovery secret\". "
+    } else {
+        ""
+    }
+    return "This deletes this phone's device key and its copy of your identity. It can't be undone. $copy" +
+        "Afterwards you need your written recovery secret, or another of your devices, to get your identity " +
+        "back on this phone. Without either, the identity is gone. Your other devices keep listing this " +
+        "phone until you remove it from one of them."
 }
 
 private fun lostExplanation(reason: CustodyLostException.Reason): String {

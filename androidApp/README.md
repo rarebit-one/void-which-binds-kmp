@@ -86,9 +86,17 @@ corrupt (a restore onto another phone, a removed lock screen). The rules live in
 - A key that can't be read right now shows **Try again**. **Reset this phone** appears only after
   the same failure has lasted at least 3 app starts and more than 24 hours (`CustodyFailureLog`,
   the custody-android README's bounded way out).
-- Either reset needs a confirmation, and the engine re-checks the state before it deletes the key
-  and the identity data. The phone then starts again as a new device. Nothing is migrated: existing
-  installs keep the alias `device` and their files.
+- A key that opens but won't sign keeps that signing verdict until a signature succeeds, so the
+  reset it was offered still works although loading alone reads the key as healthy. Keystore
+  failures are named as custody-android names them (`ERROR_KEY_CORRUPTED`, an invalidated key or a
+  failed tag is lost; anything else is a retry).
+- When the phone keeps a recovery copy (sealed apart from the device key, so it usually still
+  opens), the custody screens offer **Show recovery secret** before any reset, because the reset
+  deletes it.
+- Either reset needs a confirmation, and the engine re-checks the state before it deletes the key,
+  the identity data, the recovery copy and every site's trust-on-first-use policy. The phone then
+  starts again as a new device. Nothing is migrated: existing installs keep the alias `device` and
+  their files.
 
 ## Building
 

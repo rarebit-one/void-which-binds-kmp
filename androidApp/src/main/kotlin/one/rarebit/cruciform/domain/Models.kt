@@ -132,16 +132,20 @@ sealed interface IdentityState {
      * This phone's device key is gone for good ([reason] is never retryable): app data restored
      * onto another phone, a wiped keystore, a removed lock screen, a corrupt key file. The phone
      * can no longer act as its member, and nothing makes a new key until the user confirms
-     * "set up again" ([VoidbindEngine.resetDevice]) (#161).
+     * "set up again" ([VoidbindEngine.resetDevice]) (#161). [holdsRecoverySecret]: the phone still
+     * keeps a recovery copy, which the screen offers to show before any reset deletes it.
      */
-    data class CustodyLost(val reason: CustodyLostException.Reason) : IdentityState
+    data class CustodyLost(val reason: CustodyLostException.Reason, val holdsRecoverySecret: Boolean = false) :
+        IdentityState
 
     /**
      * The device key could not be read or used right now; nothing is known to be lost. The app
      * offers a retry. [offerReset] turns on only after the bounded way out ([CustodyFailureLog]:
      * at least three app starts and more than a day), and even then a reset needs confirming.
+     * [holdsRecoverySecret] as for [CustodyLost].
      */
-    data class CustodyUnavailable(val offerReset: Boolean) : IdentityState
+    data class CustodyUnavailable(val offerReset: Boolean, val holdsRecoverySecret: Boolean = false) :
+        IdentityState
 
     companion object {
         /** Whether [state] offers "set up again": a lost key, or an unavailable one past the bounded way out. */

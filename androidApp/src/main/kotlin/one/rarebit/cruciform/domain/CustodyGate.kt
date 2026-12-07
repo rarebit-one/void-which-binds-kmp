@@ -7,12 +7,22 @@ package one.rarebit.cruciform.domain
  * key file and no identity; and only [reset], after the user confirmed it, deletes one.
  *
  * [log] is the bounded way out of a retryable failure: [state] counts it, a signature ends it.
+ * [hasRecoveryCopy] says whether the custody screens can offer the kept recovery secret.
  */
 internal class CustodyGate(
     private val deviceKeys: DeviceKeys,
     private val hasIdentity: () -> Boolean,
     private val log: CustodyFailureLog,
+    private val hasRecoveryCopy: () -> Boolean = { false },
 ) {
+    /**
+     * The last signature's failure, until a signature succeeds. A key can open and still refuse
+     * to sign (invalidated, or a keystore that keeps failing); loading only opens, so without this
+     * a reset re-check would read such a phone as healthy and refuse the reset it was offered.
+     */
+    @Volatile
+    private var signingFailure: CustodyLostException? = null
+
     /**
      * This device's existing signing key; never a new one. A key that cannot be used throws
      * [CustodyLostException]. A signature it makes ends any run of unavailable custody.
@@ -20,7 +30,15 @@ internal class CustodyGate(
     fun key(): DeviceSigningKey {
         val key = deviceKeys.open()
         return object : DeviceSigningKey by key {
-            override fun sign(message: ByteArray): ByteArray = key.sign(message).also { log.clear() }
+            override fun sign(message: ByteArray): ByteArray = try {
+                key.sign(message).also {
+                    signingFailure = null
+                    log.clear()
+                }
+            } catch (e: CustodyLostException) {
+                signingFailure = e
+                throw e
+            }
         }
     }
 
@@ -61,9 +79,24 @@ internal class CustodyGate(
      * [IdentityState.CustodyUnavailable], which counts toward the bounded way out.
      */
     fun state(e: CustodyLostException): IdentityState = if (e.retryable) {
-        IdentityState.CustodyUnavailable(offerReset = log.onFailure())
+        IdentityState.CustodyUnavailable(offerReset = log.onFailure(), holdsRecoverySecret = hasRecoveryCopy())
     } else {
-        IdentityState.CustodyLost(e.reason)
+        IdentityState.CustodyLost(e.reason, holdsRecoverySecret = hasRecoveryCopy())
+    }
+
+    /**
+     * The state a confirmed reset is decided on: [loaded] (what loading shows now), unless the key
+     * opens but its last signature failed and none has succeeded since. Then the signing failure
+     * stands: lost for good, or unavailable with a reset only past the bounded way out. A real
+     * successful signature clears it, so a stale confirmation after that still resets nothing.
+     */
+    fun forReset(loaded: IdentityState): IdentityState {
+        val failed = signingFailure
+        return when {
+            failed == null || loaded !is IdentityState.Active -> loaded
+            failed.retryable -> IdentityState.CustodyUnavailable(log.offersReset(), hasRecoveryCopy())
+            else -> IdentityState.CustodyLost(failed.reason, hasRecoveryCopy())
+        }
     }
 
     /**
@@ -85,6 +118,7 @@ internal class CustodyGate(
      */
     fun reset(discard: () -> Unit) {
         deviceKeys.delete()
+        signingFailure = null
         log.clear()
         discard()
     }

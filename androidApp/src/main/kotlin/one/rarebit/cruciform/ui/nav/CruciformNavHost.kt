@@ -696,6 +696,8 @@ fun CruciformNavHost(
                             busy = false
                         }
                     },
+                    // The kept copy is sealed apart from the device key; Manage's reveal shows it.
+                    onShowRecovery = settingsVm::revealRecovery,
                     // Only after the screen's confirmation; the engine re-checks the state itself.
                     onReset = {
                         busy = true
