@@ -68,6 +68,10 @@ import java.util.Locale
  * Manage → Devices evaluates it and can sign a `remove` (biometric-gated) that is
  * pushed to the relying parties in [membershipRps].
  */
+// LongParameterList: seams, each defaulted for the phone, so the unit tests can swap them.
+// LargeClass: the engine sat at detekt's size limit before #161; the custody rules live in
+// [CustodyGate], and only their wiring is here.
+@Suppress("LongParameterList", "LargeClass")
 class DeviceVoidbindEngine(
     private val store: IdentityStore,
     private val policyStore: ApprovalPolicyStore,
@@ -93,6 +97,10 @@ class DeviceVoidbindEngine(
     private val deviceKeys: DeviceKeys = HardwareDeviceKeys(),
     /** The name a freshly provisioned/joined device takes (the handset model by default). */
     private val defaultDeviceName: () -> String = ::handsetName,
+    /** Where the bounded way out ([CustodyFailureLog]) counts app starts with an unusable key. */
+    custodyFailures: CustodyFailureStore = InMemoryCustodyFailureStore(),
+    /** This process, as the start [CustodyFailureLog] counts once. */
+    thisProcess: OncePerProcess = OncePerProcess.custodyStarts,
 ) : VoidbindEngine {
 
     /** The configured relay, resolved now (Settings may have changed it since the last call). */
@@ -111,7 +119,9 @@ class DeviceVoidbindEngine(
     // The per-RP approval policy + audit trail. Pure commonMain brain; [policyStore]
     // supplies persistence. It records consent AROUND the unchanged hardware signature.
     private val policy = ApprovalPolicyManager(policyStore, policyStore, clock)
-    private val renewal = MembershipRenewal(deviceKeys, clock, ::dateLabel)
+    private val custody =
+        CustodyGate(deviceKeys, store::isProvisioned, CustodyFailureLog(custodyFailures, clock, thisProcess))
+    private val renewal = MembershipRenewal(custody::key, clock, ::dateLabel)
     private val recovery = RecoveryCopy(store, biometric, clock, ::dateLabel)
     private val _identity = MutableStateFlow<IdentityState>(IdentityState.Loading)
     override val identity: StateFlow<IdentityState> = _identity.asStateFlow()
@@ -130,6 +140,19 @@ class DeviceVoidbindEngine(
 
     override suspend fun refresh(): EngineResult<Unit> = io("Couldn't load this device's identity.") {
         _identity.value = loadState()
+    }
+
+    override suspend fun resetDevice(): EngineResult<Unit> = ioResult("Couldn't set this phone up again.") {
+        // Decided on the state NOW, never on what a screen showed earlier: a confirmation
+        // opened on a lost key and confirmed after the key came back resets nothing.
+        _identity.value = loadState()
+        if (!IdentityState.resetAllowed(_identity.value)) return@ioResult notYetFailure(NOTHING_TO_RESET)
+        pendingLogin = null
+        pendingJoin = null
+        pendingAuthorization = null
+        custody.reset(store::discardDevice)
+        _identity.value = loadState()
+        EngineResult.Ready(Unit)
     }
 
     // --- Onboarding -----------------------------------------------------------
@@ -160,7 +183,7 @@ class DeviceVoidbindEngine(
      */
     private suspend fun provision(user: UserIdentity): RecoveryBackup {
         val enc = DeviceIdentity.generateEncryptionKey()
-        val ks = withDeviceAuth { deviceKeys.getOrCreate() }
+        val ks = withDeviceAuth { custody.keyForNewDevice() }
         val device = DeviceIdentity(ks.publicKey, enc.publicKey, enc.privateKey) { ks.sign(it) }
         val cert = Enrolment.selfEnrol(user, device, clock())
         store.saveOwner(cert, user.userPublicKey, enc.publicKey, enc.privateKey, defaultDeviceName())
@@ -193,7 +216,7 @@ class DeviceVoidbindEngine(
 
     override suspend fun forgetRecoverySecret(): EngineResult<Unit> = ioResult("Couldn't remove the recovery copy.") {
         val persisted = store.load() ?: return@ioResult internalFailure("No identity on this device.")
-        val lapsed = renewal.health(persisted, deviceKeys.getOrCreate().publicKey).lapsed
+        val lapsed = renewal.health(persisted, custody.key().publicKey).lapsed
         recovery.forget(lapsed).also { _identity.value = loadState() }
     }
 
@@ -362,7 +385,7 @@ class DeviceVoidbindEngine(
         EngineResult.Ready(Unit)
     }
 
-    private fun pushWake() = PushWake(store, transport, deviceKeys, clock)
+    private fun pushWake() = PushWake(store, transport, custody::key, clock)
 
     // --- Pairing --------------------------------------------------------------
     //
@@ -449,7 +472,7 @@ class DeviceVoidbindEngine(
         PAIRING_FAILED,
         code.relay,
     ) {
-        val ks = withDeviceAuth { deviceKeys.getOrCreate() }
+        val ks = withDeviceAuth { custody.keyForNewDevice() }
         val enc = existingEncKey() ?: DeviceIdentity.generateEncryptionKey()
         val device = DeviceIdentity(ks.publicKey, enc.publicKey, enc.privateKey) { ks.sign(it) }
         val pairing = DevicePairing(transport, device, clock)
@@ -553,7 +576,13 @@ class DeviceVoidbindEngine(
         block: suspend () -> EngineResult<T>,
     ): EngineResult<T> = withContext(Dispatchers.IO) {
         suspendRunCatching { block() }
-            .getOrElse { EngineResult.Failed(failureOf(it, fallback, relayBase, revealPreconditions)) }
+            .getOrElse {
+                // The device key cannot be used: never a network problem, whatever the step was.
+                val custodyFailure = (it as? CustodyLostException)?.let { e ->
+                    custody.stepFailed(e) { s -> _identity.value = s }
+                }
+                EngineResult.Failed(custodyFailure ?: failureOf(it, fallback, relayBase, revealPreconditions))
+            }
     }
 
     /** [ioResult] for a step whose success is a plain value. */
@@ -624,7 +653,7 @@ class DeviceVoidbindEngine(
         ioResult("Couldn't load this identity's devices.") {
             val persisted = store.load() ?: return@ioResult EngineResult.Ready(emptyList())
             val usr = KeyRef.ed25519(persisted.userPublicKey).render()
-            val self = KeyRef.ed25519(deviceKeys.getOrCreate().publicKey).render()
+            val self = KeyRef.ed25519(custody.key().publicKey).render()
             val view = Membership.evaluate(usr, persisted.ops, clock())
             val members = view.members.values
                 .sortedWith(compareBy<Membership.Member> { it.device != self }.thenBy { it.admittedAt })
@@ -652,7 +681,7 @@ class DeviceVoidbindEngine(
         relayBase,
     ) {
         val persisted = store.load() ?: return@ioResult internalFailure("No identity on this device.")
-        val ks = deviceKeys.getOrCreate()
+        val ks = custody.key()
         val selfPub = ks.publicKey
         val self = KeyRef.ed25519(selfPub).render()
         if (deviceId == self) {
@@ -769,9 +798,16 @@ class DeviceVoidbindEngine(
 
     // --- internals ------------------------------------------------------------
 
-    private fun loadState(): IdentityState {
-        val persisted = store.load() ?: return IdentityState.None
-        val ks = deviceKeys.getOrCreate()
+    /** The identity as the UI shows it; a device key that cannot be used is a custody state, never a new key. */
+    private fun loadState(): IdentityState = try {
+        loadActive()
+    } catch (e: CustodyLostException) {
+        custody.state(e)
+    }
+
+    private fun loadActive(): IdentityState {
+        val persisted = store.load() ?: return custody.noIdentity()
+        val ks = custody.key()
         val devicePub = ks.publicKey
         val backing = ks.backing()
         return IdentityState.Active(
@@ -814,7 +850,7 @@ class DeviceVoidbindEngine(
     }
 
     private fun buildDevice(): DeviceIdentity {
-        val ks = deviceKeys.getOrCreate()
+        val ks = custody.key()
         val persisted = store.load() ?: error("no identity on this device")
         val encPriv = store.encPrivateKey() ?: error("device encryption key missing")
         return DeviceIdentity(ks.publicKey, persisted.encPublicKey, encPriv) { ks.sign(it) }

@@ -54,6 +54,7 @@ class ScriptedEngine : VoidbindEngine {
     }
 
     override suspend fun refresh(): EngineResult<Unit> = r("refresh", EngineResult.Ready(Unit))
+    override suspend fun resetDevice(): EngineResult<Unit> = r("resetDevice", EngineResult.Ready(Unit))
     override suspend fun createIdentity() = r("createIdentity", createResult)
     override suspend fun restoreIdentity(recoverySecret: String): EngineResult<Unit> {
         restoredSecret = recoverySecret

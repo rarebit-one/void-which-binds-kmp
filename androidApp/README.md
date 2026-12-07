@@ -72,6 +72,24 @@ The engine is chosen at **build time** — no source edit:
 `gradle.properties` also works.) Debug builds additionally allow cleartext HTTP
 (`src/debug/AndroidManifest.xml`) so a plain-http LAN test node can be used.
 
+### A lost device key is shown, never replaced (#161)
+
+The device key goes through the library's `DeviceKeyStore.custody` / `open` / `provision` /
+`delete`, never `getOrCreate`, which replaces a key whose wrapping key is missing or whose file is
+corrupt (a restore onto another phone, a removed lock screen). The rules live in `CustodyGate`:
+
+- Loading, signing and every background step (the push registration on app open, renewal) only
+  **open** the key. A new key is provisioned only for create / restore / join on a phone that holds
+  no key file and no identity.
+- A key that is gone for good (`WRAP_KEY_MISSING`, `CORRUPT`, an identity with no key file, a key
+  the keystore refuses for good) shows **"This phone's device key is gone"** with **Set up again**.
+- A key that can't be read right now shows **Try again**. **Reset this phone** appears only after
+  the same failure has lasted at least 3 app starts and more than 24 hours (`CustodyFailureLog`,
+  the custody-android README's bounded way out).
+- Either reset needs a confirmation, and the engine re-checks the state before it deletes the key
+  and the identity data. The phone then starts again as a new device. Nothing is migrated: existing
+  installs keep the alias `device` and their files.
+
 ## Building
 
 ```sh

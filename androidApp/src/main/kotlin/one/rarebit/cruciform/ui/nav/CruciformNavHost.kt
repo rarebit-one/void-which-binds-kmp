@@ -9,6 +9,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -23,8 +24,10 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import one.rarebit.cruciform.AppViewModel
 import one.rarebit.cruciform.domain.EngineFailure
+import one.rarebit.cruciform.domain.EngineResult
 import one.rarebit.cruciform.domain.IdentityState
 import one.rarebit.cruciform.domain.ScannedCode
 import one.rarebit.cruciform.handoff.Handoff
@@ -44,6 +47,7 @@ import one.rarebit.cruciform.ui.flow.SettingsViewModel
 import one.rarebit.cruciform.ui.flow.ShareRestoreViewModel
 import one.rarebit.cruciform.ui.screens.ApprovalActivityScreen
 import one.rarebit.cruciform.ui.screens.ConnectionsScreen
+import one.rarebit.cruciform.ui.screens.DeviceKeyScreen
 import one.rarebit.cruciform.ui.screens.DevicesScreen
 import one.rarebit.cruciform.ui.screens.HomeScreen
 import one.rarebit.cruciform.ui.screens.LicencesScreen
@@ -102,6 +106,9 @@ object Routes {
     const val RECOVERY_DRILL = "recovery_drill"
     const val ACTIVITY = "activity"
     const val DEVICES = "devices"
+
+    /** This phone's device key is lost or unreachable (#161): retry, or a confirmed "set up again". */
+    const val DEVICE_KEY = "device_key"
 }
 
 /**
@@ -193,7 +200,11 @@ fun CruciformNavHost(
     var latchedStart by rememberSaveable { mutableStateOf<String?>(null) }
     val currentIdentity = identityState
     if (latchedStart == null && currentIdentity !is IdentityState.Loading) {
-        latchedStart = if (currentIdentity is IdentityState.Active) Routes.HOME else Routes.ONBOARDING
+        latchedStart = when {
+            currentIdentity is IdentityState.Active -> Routes.HOME
+            currentIdentity.isCustodyProblem() -> Routes.DEVICE_KEY
+            else -> Routes.ONBOARDING
+        }
     }
     val start = latchedStart
     if (start == null) {
@@ -225,6 +236,29 @@ fun CruciformNavHost(
     fun errorClosed() {
         val h = activeHandoff
         if (h != null && h.returnsToCaller) decided(false)
+    }
+
+    // The device key became unusable mid-session (#161): every flow ends (a deep-link caller is
+    // told "not approved") and the device-key screen replaces the graph. Leaving it follows the
+    // state: Home once the key opens again, onboarding after a confirmed reset.
+    LaunchedEffect(currentIdentity) {
+        val onKeyScreen = currentRoute() == Routes.DEVICE_KEY
+        when {
+            currentIdentity.isCustodyProblem() && !onKeyScreen -> {
+                loginVm.finish()
+                pairVm.finish()
+                activeHandoff?.let { h ->
+                    activeHandoff = null
+                    onHandoffFinished(h, false)
+                }
+                nav.navigate(Routes.DEVICE_KEY) { popUpTo(nav.graph.id) { inclusive = true } }
+            }
+
+            onKeyScreen && currentIdentity is IdentityState.Active -> goHome()
+
+            onKeyScreen && currentIdentity is IdentityState.None ->
+                nav.navigate(Routes.ONBOARDING) { popUpTo(nav.graph.id) { inclusive = true } }
+        }
     }
 
     /**
@@ -593,8 +627,11 @@ fun CruciformNavHost(
             composable(Routes.HOME) {
                 val active = identityState as? IdentityState.Active
                 if (active == null) {
-                    LaunchedEffect(Unit) {
-                        nav.navigate(Routes.ONBOARDING) { popUpTo(nav.graph.id) { inclusive = true } }
+                    // No identity is onboarding; a device key that can't be used is its own screen
+                    // (reached here when a flow over a lost key ends with goHome()).
+                    LaunchedEffect(identityState) {
+                        val to = if (identityState.isCustodyProblem()) Routes.DEVICE_KEY else Routes.ONBOARDING
+                        nav.navigate(to) { popUpTo(nav.graph.id) { inclusive = true } }
                     }
                     Loading()
                 } else {
@@ -641,6 +678,33 @@ fun CruciformNavHost(
 
             composable(Routes.LICENCES) {
                 LicencesScreen(onBack = { nav.popBackStack() })
+            }
+
+            composable(Routes.DEVICE_KEY) {
+                val scope = rememberCoroutineScope()
+                var busy by remember { mutableStateOf(false) }
+                var note by remember { mutableStateOf<String?>(null) }
+                DeviceKeyScreen(
+                    state = identityState,
+                    busy = busy,
+                    note = note,
+                    // "Try again" reads the key again: never a reset, never a new key.
+                    onRetry = {
+                        busy = true
+                        scope.launch {
+                            engine.refresh()
+                            busy = false
+                        }
+                    },
+                    // Only after the screen's confirmation; the engine re-checks the state itself.
+                    onReset = {
+                        busy = true
+                        scope.launch {
+                            note = (engine.resetDevice() as? EngineResult.Failed)?.failure?.message
+                            busy = false
+                        }
+                    },
+                )
             }
 
             composable(Routes.CONNECTIONS) {
@@ -951,3 +1015,7 @@ fun CruciformNavHost(
         }
     }
 }
+
+/** A device key that is lost or unreachable: the graph shows [Routes.DEVICE_KEY], nothing else. */
+private fun IdentityState.isCustodyProblem(): Boolean =
+    this is IdentityState.CustodyLost || this is IdentityState.CustodyUnavailable

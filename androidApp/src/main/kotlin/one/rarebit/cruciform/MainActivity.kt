@@ -23,6 +23,7 @@ import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.viewmodel.compose.viewModel
 import one.rarebit.cruciform.domain.DeviceVoidbindEngine
+import one.rarebit.cruciform.domain.PrefsCustodyFailureStore
 import one.rarebit.cruciform.domain.PreviewVoidbindEngine
 import one.rarebit.cruciform.domain.VoidbindEngine
 import one.rarebit.cruciform.handoff.Handoff
@@ -100,6 +101,8 @@ class MainActivity : FragmentActivity() {
                                 // registration time, so Manage → Connections → "Push plane"
                                 // applies on the next app open without a restart.
                                 notify = NotifySettings(applicationContext)::current,
+                                // Survives restarts: the bounded way out counts app starts.
+                                custodyFailures = PrefsCustodyFailureStore(applicationContext),
                             )
                         } else {
                             PreviewVoidbindEngine()

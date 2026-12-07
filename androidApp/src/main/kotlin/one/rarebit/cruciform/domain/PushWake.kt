@@ -20,7 +20,8 @@ import one.rarebit.voidwhichbinds.net.NotifyClient
 internal class PushWake(
     private val store: IdentityStore,
     private val transport: HttpTransport,
-    private val deviceKeys: DeviceKeys,
+    /** This device's existing key; never provisions one (#161). */
+    private val deviceKey: () -> DeviceSigningKey,
     private val clock: () -> Long,
 ) {
 
@@ -58,7 +59,7 @@ internal class PushWake(
 
     /** A possession proof over [cert], signed now by the hardware device key (may need presence). */
     private fun proof(cert: String): String {
-        val key = deviceKeys.getOrCreate()
+        val key = deviceKey()
         return PossessionProof.mint(cert, { key.sign(it) }, clock())
     }
 

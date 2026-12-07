@@ -32,7 +32,7 @@ class IdentityStoreTest {
 
     /** A real, verifiable genesis add (self-enrolment cert) for a fresh software device. */
     private fun cert(issuedAt: Long = NOW): String {
-        val key = SoftwareDeviceKeys().getOrCreate()
+        val key = SoftwareDeviceKeys().provision()
         val device = DeviceIdentity(key.publicKey, enc.publicKey, enc.privateKey) { key.sign(it) }
         return Enrolment.selfEnrol(user, device, issuedAt)
     }

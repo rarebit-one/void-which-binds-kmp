@@ -127,6 +127,27 @@ sealed interface IdentityState {
 
     /** Still loading from the keystore. */
     data object Loading : IdentityState
+
+    /**
+     * This phone's device key is gone for good ([reason] is never retryable): app data restored
+     * onto another phone, a wiped keystore, a removed lock screen, a corrupt key file. The phone
+     * can no longer act as its member, and nothing makes a new key until the user confirms
+     * "set up again" ([VoidbindEngine.resetDevice]) (#161).
+     */
+    data class CustodyLost(val reason: CustodyLostException.Reason) : IdentityState
+
+    /**
+     * The device key could not be read or used right now; nothing is known to be lost. The app
+     * offers a retry. [offerReset] turns on only after the bounded way out ([CustodyFailureLog]:
+     * at least three app starts and more than a day), and even then a reset needs confirming.
+     */
+    data class CustodyUnavailable(val offerReset: Boolean) : IdentityState
+
+    companion object {
+        /** Whether [state] offers "set up again": a lost key, or an unavailable one past the bounded way out. */
+        fun resetAllowed(state: IdentityState): Boolean =
+            state is CustodyLost || (state is CustodyUnavailable && state.offerReset)
+    }
 }
 
 /** The newly minted recovery secret shown on the backup screen (create flow). */
@@ -272,6 +293,12 @@ data class EngineFailure(
          * strong biometric). The message says what to do instead; not retryable as is.
          */
         NOT_YET,
+
+        /**
+         * This phone's device key cannot be used ([CustodyLostException]): gone for good (not
+         * retryable; the app shows "set up again"), or unreachable right now (retryable).
+         */
+        DEVICE_KEY,
 
         /** Anything else (a bug, a missing precondition such as no identity). */
         INTERNAL,

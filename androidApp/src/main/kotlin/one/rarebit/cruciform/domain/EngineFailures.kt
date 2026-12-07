@@ -83,3 +83,20 @@ internal fun PairingOutcome.Failed.toEngineFailure(): EngineFailure = EngineFail
     // from the human's point of view). Protocol: never against the same session.
     retryable = kind != PairingFailureKind.PROTOCOL,
 )
+
+/** The device key is gone for good ([CustodyLostException], not retryable): the app shows "set up again". */
+internal val DEVICE_KEY_LOST_FAILURE = EngineFailure(
+    "This phone's device key is gone, so it can't act for your identity any more. Set this phone up again.",
+    EngineFailure.Kind.DEVICE_KEY,
+    retryable = false,
+)
+
+/** The device key could not be used right now ([CustodyLostException], retryable). Never a reset. */
+internal val DEVICE_KEY_UNAVAILABLE_FAILURE = EngineFailure(
+    "Can't reach this phone's device key right now. Unlock the phone and try again.",
+    EngineFailure.Kind.DEVICE_KEY,
+    retryable = true,
+)
+
+/** A reset asked for on a phone whose device key works (or is unavailable but not past the bounded way out). */
+internal const val NOTHING_TO_RESET = "This phone's device key is working, so there is nothing to set up again."
