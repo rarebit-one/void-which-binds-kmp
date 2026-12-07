@@ -2,7 +2,6 @@ package one.rarebit.voidwhichbinds
 
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyInfo
-import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.security.keystore.KeyProperties
 import android.security.keystore.StrongBoxUnavailableException
 import android.security.keystore.UserNotAuthenticatedException
@@ -60,8 +59,8 @@ actual class DeviceKeyStore private constructor(private val alias: String, priva
         PRESENT,
 
         /**
-         * A sealed seed whose wrapping key is gone (a restore onto another phone, a wiped keystore),
-         * or that the keystore reports permanently invalidated: either way the seed cannot be opened.
+         * A sealed seed whose wrapping key is gone: a restore onto another phone, a wiped keystore, or
+         * a removed lock screen (keystore2 deletes the auth-bound keys then). The seed cannot be opened.
          */
         WRAP_KEY_MISSING,
 
@@ -134,7 +133,6 @@ actual class DeviceKeyStore private constructor(private val alias: String, priva
         private const val KEYSTORE = "AndroidKeyStore"
         private const val GCM_TAG_BITS = 128
         private const val WRAP_KEY_BITS = 256
-        private const val MAX_CAUSES = 8
 
         // Every seed this library has written: a 32-byte Ed25519 public key, the keystore's 12-byte
         // GCM IV, and the 32-byte seed sealed with a 16-byte tag.
@@ -144,10 +142,10 @@ actual class DeviceKeyStore private constructor(private val alias: String, priva
 
         /**
          * Android only: [alias]'s [Custody]. A file is absent only when the filesystem says so; a
-         * stat, read or keystore failure is [Custody.UNAVAILABLE], never [Custody.NONE]. A
-         * wrapping key the keystore reports permanently invalidated is [Custody.WRAP_KEY_MISSING].
+         * stat, read or keystore failure is [Custody.UNAVAILABLE], never [Custody.NONE]. (A failed
+         * `KeyStore.getKey` carries no usable cause on Android 13–16, so it cannot tell a loss.)
          */
-        @Suppress("TooGenericExceptionCaught") // Any other keystore failure is "cannot tell right now".
+        @Suppress("TooGenericExceptionCaught") // Any keystore failure is "cannot tell right now".
         fun custody(alias: String): Custody = locked(alias) {
             val path = keyFile(alias).toPath()
             if (Files.notExists(path, LinkOption.NOFOLLOW_LINKS)) return@locked Custody.NONE
@@ -157,8 +155,8 @@ actual class DeviceKeyStore private constructor(private val alias: String, priva
                     loadWrapKey(alias) == null -> Custody.WRAP_KEY_MISSING
                     else -> Custody.PRESENT
                 }
-            } catch (e: Exception) {
-                if (e.permanentlyInvalidated()) Custody.WRAP_KEY_MISSING else Custody.UNAVAILABLE
+            } catch (_: Exception) {
+                Custody.UNAVAILABLE
             }
         }
 
@@ -235,11 +233,6 @@ actual class DeviceKeyStore private constructor(private val alias: String, priva
         /** This process's lock for [alias]: one key lifecycle step at a time per alias. */
         private inline fun <T> locked(alias: String, block: () -> T): T =
             synchronized(aliasLocks.computeIfAbsent(alias) { Any() }, block)
-
-        /** True when the keystore says, anywhere in this cause chain, that the key is gone for good. */
-        private fun Throwable.permanentlyInvalidated(): Boolean =
-            generateSequence(this) { it.cause.takeIf { c -> c !== it } }.take(MAX_CAUSES)
-                .any { it is KeyPermanentlyInvalidatedException }
 
         /**
          * On a [Custody.WRAP_KEY_MISSING] or [Custody.CORRUPT] seed this provisions a new key in
