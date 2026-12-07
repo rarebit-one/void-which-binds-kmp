@@ -165,7 +165,10 @@ jobs:
           import xml.etree.ElementTree as ET
 
           cls = "one.rarebit.voidwhichbinds.custody.android.InstalledSecretTest"
-          expected = {"heyarrsInstalledSecretOpens", "mnemosynesInstalledSecretOpens", "aSecretSealedByTheLibraryOpensAgain"}
+          expected = {
+              "heyarrsInstalledSecretOpens", "mnemosynesInstalledSecretOpens", "aSecretSealedByTheLibraryOpensAgain",
+              "anInstalledDeviceOpensAndNothingIsReplaced", "aSealedSeedWithoutItsWrappingKeyIsCustodyLost",
+          }
           passed = set()
           for report in Path("custody-android/build/outputs/androidTest-results/connected").rglob("TEST-*.xml"):
               for case in ET.parse(report).iter("testcase"):

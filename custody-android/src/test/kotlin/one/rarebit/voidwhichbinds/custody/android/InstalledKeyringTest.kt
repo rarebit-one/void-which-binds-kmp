@@ -1,7 +1,5 @@
 package one.rarebit.voidwhichbinds.custody.android
 
-import android.content.Context
-import android.content.ContextWrapper
 import one.rarebit.voidwhichbinds.custody.android.InstalledLayout.Companion.withFilesDir
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -15,30 +13,43 @@ import java.io.File
 
 /**
  * An app updated from its own custody copy to this library opens the SAME device: the keyring,
- * built from the app's profile over the app's `filesDir`, finds the sealed signing key, the
- * admission, the replica and the recovery recipient where the installed build left them, under
- * the same aliases. (Unsealing needs the real AndroidKeyStore: that half is the on-device
- * `InstalledSecretTest`.)
+ * built from the app's profile over the app's `filesDir`, opens the sealed signing key, the sealed
+ * X25519 key, the admission, the replica and the recovery recipient where the installed build left
+ * them, under the same aliases, and replaces none of them. (Here the keystore is a fake; the
+ * on-device `InstalledSecretTest` opens the same layout through the real AndroidKeyStore.)
  */
 @RunWith(Parameterized::class)
 class InstalledKeyringTest(private val profile: CustodyProfile) {
 
-    /** Just enough Context for the keyring's file paths: an app context and its filesDir. */
-    private class FilesContext(private val dir: File) : ContextWrapper(null) {
-        override fun getApplicationContext(): Context = this
-        override fun getFilesDir(): File = dir
-    }
+    private fun keyring(filesDir: File, signing: FakeSigningKeys, wrapKeys: FakeWrapKeys) =
+        DeviceKeyring(FilesContext(filesDir), BiometricGate.None, profile, signing, wrapKeys)
 
     @Test
-    fun theKeyringOpensTheInstalledDeviceUnderTheSameAliases() = withFilesDir { filesDir ->
-        val installed = InstalledLayout(filesDir, profile.stateDir, profile.deviceAlias).plant()
-        val keyring = DeviceKeyring(FilesContext(filesDir), BiometricGate.None, profile)
+    fun theKeyringOpensTheInstalledDeviceAndReplacesNothing() = withFilesDir { filesDir ->
+        val signing = FakeSigningKeys(filesDir)
+        val wrapKeys = FakeWrapKeys()
+        val installed = InstalledLayout(filesDir, profile.stateDir, profile.deviceAlias)
+            .plant(wrapKeys, profile.secretWrapPrefix, signing)
+        val before = installed.snapshot()
+        val keyring = keyring(filesDir, signing, wrapKeys)
 
-        assertEquals(profile.deviceAlias, keyring.alias)
-        assertTrue("an installed device is provisioned, so start-up never re-keys it", keyring.isProvisioned())
+        assertTrue(keyring.isProvisioned())
+        val info = checkNotNull(keyring.peek())
+        assertEquals(installed.deviceKey, info.deviceKey)
+        assertEquals(installed.deviceEncKey, info.deviceEncKey)
+        assertTrue(info.isEnrolled)
+        assertEquals(installed.cert, info.certToken)
+        assertEquals(installed.user.userId.render(), info.userId)
+        assertEquals(setOf(installed.cert, installed.otherOp), info.knownOps.toSet())
         assertEquals(installed.cert, keyring.certToken())
-        assertEquals(setOf(installed.cert, installed.otherOp), keyring.knownOps().toSet())
         assertEquals(installed.recovery, keyring.recoveryRecipient())
+        assertArrayEquals(installed.enc.privateKey, keyring.encryptionKey().privateKey)
+        assertEquals(installed.deviceKey, keyring.keyStore().publicKey().render())
+        assertEquals(installed.deviceKey, keyring.info().deviceKey)
+
+        assertEquals("no key was minted", 0, signing.created.get())
+        assertEquals("no wrapping key was minted", 0, wrapKeys.created.get())
+        assertEquals("nothing on disk changed", before, installed.snapshot())
     }
 
     @Test
@@ -53,7 +64,7 @@ class InstalledKeyringTest(private val profile: CustodyProfile) {
 
     @Test
     fun aFreshInstallIsUnprovisioned() = withFilesDir { filesDir ->
-        val keyring = DeviceKeyring(FilesContext(filesDir), BiometricGate.None, profile)
+        val keyring = keyring(filesDir, FakeSigningKeys(filesDir), FakeWrapKeys())
         assertFalse(keyring.isProvisioned())
         assertNull(keyring.peek())
         assertNull(keyring.certToken())
@@ -61,14 +72,31 @@ class InstalledKeyringTest(private val profile: CustodyProfile) {
     }
 
     @Test
+    fun aFreshInstallProvisionsOnceAndThenOpensTheSameKeys() = withFilesDir { filesDir ->
+        val signing = FakeSigningKeys(filesDir)
+        val wrapKeys = FakeWrapKeys()
+        val first = keyring(filesDir, signing, wrapKeys).info()
+        assertFalse(first.isEnrolled)
+        val again = keyring(filesDir, signing, wrapKeys).info()
+        assertEquals(first.deviceKey, again.deviceKey)
+        assertEquals(first.deviceEncKey, again.deviceEncKey)
+        assertEquals(1, signing.created.get())
+        assertEquals(1, wrapKeys.created.get())
+    }
+
+    @Test
     fun clearingTheAdmissionKeepsTheKeys() = withFilesDir { filesDir ->
-        InstalledLayout(filesDir, profile.stateDir, profile.deviceAlias).plant()
-        val keyring = DeviceKeyring(FilesContext(filesDir), BiometricGate.None, profile)
+        val signing = FakeSigningKeys(filesDir)
+        val wrapKeys = FakeWrapKeys()
+        val installed = InstalledLayout(filesDir, profile.stateDir, profile.deviceAlias)
+            .plant(wrapKeys, profile.secretWrapPrefix, signing)
+        val keyring = keyring(filesDir, signing, wrapKeys)
         keyring.clearCert()
         assertNull(keyring.certToken())
         assertNull(keyring.recoveryRecipient())
         assertTrue(keyring.isProvisioned())
         assertTrue(File(filesDir, "${profile.stateDir}/secret.enc").exists())
+        assertEquals(installed.deviceKey, checkNotNull(keyring.peek()).deviceKey)
     }
 
     companion object {

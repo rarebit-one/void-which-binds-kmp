@@ -71,7 +71,8 @@ src/
   iosMain/…            DeviceKeyStore actual (Secure-Enclave seal via SecureEnclaveSealer), VoidbindIos
 custody-android/       the relying-party apps' shared Android device custody (#156), published as
                        void-which-binds-custody-android: CustodyProfile (per-app identity names),
-                       DeviceKeyring, SealedSecretStore, DeviceStateFiles, BiometricGate,
+                       DeviceKeyring (fails closed: CustodyLostException, resetCustody),
+                       SealedSecretStore, DeviceStateFiles, BiometricGate,
                        SpaceCrypto, PairDeepLink/PairInvite/CruciformPairCallback
 androidApp/            Cruciform Android app (Compose), depends on project(":")
 desktopApp/            Cruciform desktop (Compose Desktop, JVM): a sealed-file device in Go's device dir (#127)

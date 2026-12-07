@@ -17,13 +17,15 @@ import java.io.File
  * These file names are what both apps' builds before this library wrote, byte for byte: renaming
  * one strands an enrolled phone's admission and makes it pair in again. A phone that carries two
  * apps keeps two app-private `filesDir`s anyway, but each profile's dir is its own so the names
- * never suggest the state is shared.
+ * never suggest the state is shared. Every file is named for the profile's signing-key alias
+ * ([CustodyProfile.deviceAlias]) except the sealed secrets, which never were.
+ *
+ * Reads here are raw: whether a stored admission still binds this device's keys is
+ * [DeviceKeyring.certToken]'s question. Every write is atomic ([writeAtomically]).
  */
-class DeviceStateFiles(
-    private val filesDir: File,
-    private val profile: CustodyProfile,
-    private val alias: String = profile.deviceAlias,
-) {
+@Suppress("TooManyFunctions") // One accessor per file in the layout, and its atomic writer.
+class DeviceStateFiles(private val filesDir: File, private val profile: CustodyProfile) {
+    private val alias get() = profile.deviceAlias
 
     /** The app-owned state dir, created on first use. */
     fun dir(): File = File(filesDir, profile.stateDir).apply { mkdirs() }
@@ -39,28 +41,48 @@ class DeviceStateFiles(
     /** True once the library's sealed signing key exists (no prompt to check). */
     fun isProvisioned(): Boolean = File(File(filesDir, LIBRARY_KEY_DIR), "$alias.key").exists()
 
-    /** This device's admitting op (the credential token), once paired in. */
+    /**
+     * The stored admitting op, as the file holds it: NOT checked against this device's keys.
+     * [DeviceKeyring.certToken] is the one that decides whether the device is enrolled.
+     */
     fun certToken(): String? = certFile().takeIf { it.exists() }?.readText()?.trim()?.ifEmpty { null }
 
     /**
-     * The membership ops this device knows, in hash order. Always includes the admitting op
-     * itself, so a replica written with the cert only still presents.
+     * The membership ops this device knows, in hash order. Always includes the stored admitting
+     * op itself, so a replica written with the cert only still presents.
      */
-    fun knownOps(): List<String> {
+    fun knownOps(): List<String> = knownOps(own = certToken())
+
+    /** Replace the replica (merged with the stored admitting op so it can never be dropped). */
+    fun saveOps(ops: List<String>) = saveOps(ops, own = certToken())
+
+    /** True when an admission file is stored at all, whether or not it still verifies. */
+    internal fun admissionStored(): Boolean = certFile().exists()
+
+    /** The replica merged with [own], the admitting op the caller has checked. */
+    internal fun knownOps(own: String?): List<String> {
         val stored = opsFile().takeIf { it.exists() }?.let { f ->
             runCatching {
                 (MiniJson.parseObject(f.readText())[OPS_KEY] as? List<*>)?.map { it as String }
             }.getOrNull()
         } ?: emptyList()
-        val own = certToken()?.let { listOf(it) } ?: emptyList()
-        return Membership.merge(stored, own)
+        return Membership.merge(stored, listOfNotNull(own))
     }
 
-    /** Replace the replica (merged with the admitting op so it can never be dropped). */
-    fun saveOps(ops: List<String>) {
-        val own = certToken()?.let { listOf(it) } ?: emptyList()
-        opsFile().writeText(MiniJson.encodeObject(listOf(OPS_KEY to Membership.merge(ops, own))))
-    }
+    internal fun saveOps(ops: List<String>, own: String?) = writeAtomically(
+        opsFile(),
+        MiniJson.encodeObject(listOf(OPS_KEY to Membership.merge(ops, listOfNotNull(own)))).encodeToByteArray(),
+    )
+
+    internal fun saveCert(token: String) = writeAtomically(certFile(), token.encodeToByteArray())
+
+    internal fun saveRecovery(key: String) = writeAtomically(recoveryFile(), key.encodeToByteArray())
+
+    internal fun saveEncPub(pub: ByteArray) = writeAtomically(encPubFile(), pub)
+
+    /** Temp files a crashed [writeAtomically] left in the state dir; never read, removed on reset. */
+    internal fun strayTempFiles(): List<File> =
+        dir().listFiles { f -> f.name.startsWith(".") && f.name.endsWith(TEMP_SUFFIX) }?.toList() ?: emptyList()
 
     companion object {
         /** The root library's sealed-key dir (`DeviceKeyStore`). The library's name, not an app's. */

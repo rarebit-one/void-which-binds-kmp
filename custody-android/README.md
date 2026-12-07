@@ -54,6 +54,55 @@ val keyring = DeviceKeyring(context, AndroidBiometricGate(activity), CustodyProf
 when (val link = PairDeepLink.route(CustodyProfile.HEYARR, intent.action, intent.dataString)) { … }
 ```
 
+## Custody fails closed
+
+A device key is minted only on a **fresh install**: the signing key when there is no sealed seed and
+no admission, the X25519 key when there is no sealed secret, no stored public key and no
+admission. When an app's state is on the phone but a key cannot be recovered, every call that
+needs it throws `CustodyLostException` with a `reason`, and nothing on disk or in the keystore
+changes:
+
+| `reason` | What is on the phone |
+|---|---|
+| `SIGNING_KEY_MISSING` | An admission, but no sealed signing key. |
+| `SIGNING_WRAP_KEY_MISSING` | The sealed signing key, but not its keystore wrapping key (app data restored onto another phone, a wiped keystore). |
+| `SIGNING_KEY_UNREADABLE` | A sealed signing key that cannot be read or parsed. |
+| `SECRET_MISSING` | The X25519 public key or an admission, but no sealed secret. |
+| `SECRET_WRAP_KEY_MISSING` | The sealed secret, but not its wrapping key. |
+| `SECRET_UNREADABLE` | A sealed secret that cannot be read (an I/O error) or is not a frame. |
+| `ENCRYPTION_KEY_MISMATCH` | A stored X25519 public key that is not the sealed private key's. |
+
+`peek()`, `info()`, `keyStore()`, `encryptionKey()`, `identity()`, `certToken()`, `userId()`,
+`knownOps()` and `saveOps()` can all throw it. An I/O error can be transient, so the app may
+retry; otherwise it should tell the user this phone's device key is gone and offer to set the
+device up again. Only then does it call **`DeviceKeyring.resetCustody()`**, the one call that
+deletes or replaces a key: it removes the admission, the replica, the recovery recipient and both
+sealed keys with their wrapping keys, and the next `info()` provisions a new device to pair in.
+The identity keeps listing the old device until a member removes it.
+
+A stored admission counts (`certToken()`, `DeviceKeyInfo.isEnrolled`) only while it verifies as an
+add of this device's current signing and encryption keys. A truncated file, or an op for other
+keys, reads as not enrolled and is left on disk.
+
+Key creation and every state write hold one lock per profile within the process, the stored X25519
+public key is checked against the private key on load, and every file is written atomically (a
+synced temp file renamed into place).
+
+### Keep custody out of backups
+
+The keystore keys never leave the phone, so restoring `<stateDir>/` or `void-which-binds/` onto
+another phone can only surface as `SIGNING_WRAP_KEY_MISSING` / `SECRET_WRAP_KEY_MISSING`. An app
+MUST exclude both from cloud backup and device-to-device transfer: `dataExtractionRules`
+(Android 12+) and `fullBackupContent` (Android 11 and below), or `android:allowBackup="false"`.
+
+### Threat notes
+
+The X25519 key's wrapping key is not user-authentication-gated and does not require an unlocked
+device: background work (a backup worker unwrapping a space key) must open it while the phone is
+locked. So any code running in the app's process can unseal it, and the confidentiality of every
+space wrapped to the device rests on the app sandbox as well as the keystore. The wrapping keys on
+installed phones were created this way and cannot be changed in place.
+
 ## Release and cutover order
 
 1. Merge the library PR. The `test` workflow's `custody-android` and `custody-android-device`

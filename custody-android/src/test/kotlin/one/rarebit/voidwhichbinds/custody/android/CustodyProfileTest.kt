@@ -42,6 +42,10 @@ class CustodyProfileTest {
             CustodyProfile("x", stateDir, alias, "x.wrap.", scheme, "X")
         assertThrows(IllegalArgumentException::class.java) { profile(stateDir = "a/b") }
         assertThrows(IllegalArgumentException::class.java) { profile(stateDir = "") }
+        assertThrows(IllegalArgumentException::class.java) { profile(stateDir = ".") }
+        assertThrows(IllegalArgumentException::class.java) { profile(stateDir = "..") }
+        assertThrows(IllegalArgumentException::class.java) { profile(stateDir = "x\u0000.vwb") }
+        assertThrows(IllegalArgumentException::class.java) { profile(alias = "..") }
         assertThrows(IllegalArgumentException::class.java) { profile(alias = "../k") }
         assertThrows(IllegalArgumentException::class.java) { profile(scheme = "has space") }
         assertThrows(IllegalArgumentException::class.java) { profile(scheme = "x://") }

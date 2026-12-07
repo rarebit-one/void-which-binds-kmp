@@ -37,8 +37,8 @@ class CustodyProfile(
 ) {
     init {
         require(name.isNotBlank()) { "a custody profile needs a name" }
-        require(stateDir.isNotBlank() && '/' !in stateDir) { "stateDir must be one directory name: '$stateDir'" }
-        require(deviceAlias.isNotBlank() && '/' !in deviceAlias) { "deviceAlias must be a file-name-safe alias" }
+        require(isFileName(stateDir)) { "stateDir must be one directory name: '$stateDir'" }
+        require(isFileName(deviceAlias)) { "deviceAlias must be a file-name-safe alias" }
         require(secretWrapPrefix.isNotBlank()) { "secretWrapPrefix must not be blank" }
         require(pairScheme.isNotBlank() && pairScheme.all(::isSchemeChar)) { "not a URI scheme: '$pairScheme'" }
     }
@@ -77,3 +77,8 @@ class CustodyProfile(
 private val SCHEME_CHARS = (('a'..'z') + ('A'..'Z') + ('0'..'9') + listOf('+', '-', '.')).toSet()
 
 private fun isSchemeChar(c: Char): Boolean = c in SCHEME_CHARS
+
+// One path segment: not `.` or `..` (which would put state in or above filesDir), no separator or
+// control character.
+private fun isFileName(s: String): Boolean =
+    s.isNotBlank() && s != "." && s != ".." && '/' !in s && s.none { it.isISOControl() }

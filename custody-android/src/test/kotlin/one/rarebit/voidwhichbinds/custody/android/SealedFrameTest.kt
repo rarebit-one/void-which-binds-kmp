@@ -3,8 +3,6 @@ package one.rarebit.voidwhichbinds.custody.android
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
-import java.io.File
-import java.nio.file.Files
 
 /**
  * The sealed-secret file frame both apps' copies wrote: `len(iv) ‖ iv ‖ len(ct) ‖ ct`, lengths as
@@ -31,15 +29,9 @@ class SealedFrameTest {
     }
 
     @Test
-    fun aMalformedOrMissingFrameIsNoSecret() {
+    fun aMalformedFrameDoesNotDecode() {
         assertNull(SealedFrame.decodeOrNull(ByteArray(0)))
         assertNull(SealedFrame.decodeOrNull(byteArrayOf(0, 0, 0, 12, 1, 2)))
         assertNull(SealedFrame.decodeOrNull(byteArrayOf(-1, -1, -1, -1)))
-        val dir = Files.createTempDirectory("frame").toFile()
-        try {
-            assertNull(SealedFrame.readOrNull(File(dir, "absent")))
-        } finally {
-            dir.deleteRecursively()
-        }
     }
 }
