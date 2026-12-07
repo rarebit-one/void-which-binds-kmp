@@ -12,6 +12,8 @@ plugins {
     // one plugin classpath and :androidApp can apply them by alias.
     // (No kotlin-android: AGP 9 compiles the app's Kotlin itself.)
     alias(libs.plugins.android.application) apply false
+    // :custody-android's (the relying-party apps' shared Android device custody, #156).
+    alias(libs.plugins.android.library) apply false
     alias(libs.plugins.compose.compiler) apply false
     alias(libs.plugins.aboutlibraries.android) apply false
     alias(libs.plugins.aboutlibraries) apply false
@@ -130,7 +132,21 @@ group = "one.rarebit.voidwhichbinds"
 // ADR-0019), @Throws on the Phase 3 public APIs for iOS, and
 // `VoidbindEncryption.sealSpaceKey` / `openSpaceKey`: one space key sealed under
 // another, a link of a rotated space's key history (heyarr ADR-0103, #116).
-version = "0.12.0"
+// 0.13.0 adds the second artifact, `void-which-binds-custody-android` (:custody-android, #156):
+// the Android device custody both relying-party apps carried a copy of, behind named
+// `CustodyProfile`s that keep each app's on-disk dir, keystore aliases and pairing scheme
+// exactly as its enrolled phones have them. The client's own changes since 0.12.0: the push-wake
+// registration carries a possession proof and the device's ops (#126, breaking for NotifyClient
+// callers), the Go-parity fixes (#145; `Cert.deviceEnc` becomes an opaque String) and @Throws on
+// the remaining public throwing APIs (#146). For custody that fails closed (#157):
+// `DeviceIdentity.encryptionKeyOf` recomputes an X25519 public key from its private key, and the
+// Android `DeviceKeyStore` adds `custody` (NONE/PRESENT/WRAP_KEY_MISSING/CORRUPT/UNAVAILABLE),
+// `open` and `provision`, which never replace a seed or the wrapping key of one, and `delete`, all
+// under a per-alias lock within the process; the seed is written atomically and parsed strictly.
+// `getOrCreate` still re-keys over a seed it cannot open, but no longer over one it merely could
+// not read (UNAVAILABLE throws). A software-signing failure in `sign` is a DeviceKeyStoreException,
+// never mistaken for the keystore refusing the key.
+version = "0.13.0"
 
 repositories {
     mavenCentral()

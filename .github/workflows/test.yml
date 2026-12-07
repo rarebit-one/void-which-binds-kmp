@@ -105,6 +105,100 @@ jobs:
       - name: 64-bit native libraries are 16 KB-aligned
         run: python3 scripts/check-16kb-alignment.py androidApp/build/outputs/apk/debug/androidApp-debug.apk
 
+  # :custody-android, the relying-party apps' shared device custody (#156): the profile pins, the
+  # installed-layout and deep-link tests for both apps, the golden vectors, the release AAR, Android
+  # lint, and what a consuming app would resolve from the publication.
+  custody-android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+      # Caches the Gradle wrapper/dependency/Kotlin-Native downloads between runs.
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+      - name: gradle custody unit tests + release AAR + Android lint
+        run: >-
+          ./gradlew :custody-android:testDebugUnitTest :custody-android:assembleRelease
+          :custody-android:lintRelease :custody-android:assembleDebugAndroidTest
+          --no-daemon --stacktrace
+      - name: the publication a consuming app resolves
+        run: scripts/check-custody-publication.sh
+
+  # The same module on a real AndroidKeyStore (an emulator): a secret sealed the way each app's
+  # installed build sealed it — its alias, dir and frame — opens through the library's profile.
+  custody-android-device:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Enable KVM for the emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+      - name: on-device custody tests
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          profile: pixel_6
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          disable-animations: true
+          script: ./gradlew :custody-android:connectedDebugAndroidTest --no-daemon --stacktrace
+      # A green run with no tests in it proves nothing: every installed-secret case must have passed.
+      - name: the on-device tests actually ran
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import xml.etree.ElementTree as ET
+
+          pkg = "one.rarebit.voidwhichbinds.custody.android."
+          expected = {
+              pkg + "InstalledSecretTest": {
+                  "heyarrsInstalledSecretOpens", "mnemosynesInstalledSecretOpens", "aSecretSealedByTheLibraryOpensAgain",
+                  "anInstalledDeviceOpensAndNothingIsReplaced", "anInstalledAdmissionStillCounts",
+                  "aSealedSeedWithoutItsWrappingKeyIsCustodyLost",
+              },
+              pkg + "RootKeyStoreDeviceTest": {
+                  "anInstalledSeedIsPresentOpensAndIsNeverProvisionedOver",
+                  "aSeedWithoutItsWrappingKeyOrOfTheWrongShapeIsNamed", "deleteRemovesTheSeedThenItsWrappingKey",
+              },
+          }
+          may_skip = {(pkg + "InstalledSecretTest", "anInstalledAdmissionStillCounts")}
+          passed = set()
+          for report in Path("custody-android/build/outputs/androidTest-results/connected").rglob("TEST-*.xml"):
+              for case in ET.parse(report).iter("testcase"):
+                  cls = case.get("classname")
+                  if cls not in expected:
+                      continue
+                  name = case.get("name")
+                  if any(case.find(t) is not None for t in ("failure", "error")):
+                      raise SystemExit(f"on-device test did not pass: {cls}.{name}")
+                  if case.find("skipped") is not None:
+                      # Only this one may skip, and only its "counts as enrolled" half, on an image whose
+                      # Conscrypt lacks Ed25519; it has already asserted the retryable branch by then.
+                      if (cls, name) not in may_skip:
+                          raise SystemExit(f"on-device test skipped: {cls}.{name}")
+                      print(f"::notice::{cls}.{name}: enrolled half skipped (emulator Conscrypt lacks Ed25519)")
+                  passed.add((cls, name))
+          missing = {(c, n) for c, names in expected.items() for n in names} - passed
+          if missing:
+              raise SystemExit(f"on-device tests not exercised: {sorted(missing)}")
+          print(f"verified {len(passed)} on-device custody tests")
+          PY
+
   # The Secure-Enclave `actual` is Kotlin/Native; only a macOS runner has the
   # toolchain that compiles (and simulator-tests) the iOS targets.
   ios:

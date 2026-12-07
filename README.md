@@ -249,6 +249,14 @@ Adding this lets `allthing-android` / `heyarr-mobile` **delete their thin
 wire-compatible `login/` seam** and call the real `WebLoginClient` / `LoginQr` /
 `LoginApproval` directly.
 
+### Android device custody for relying-party apps
+
+`one.rarebit.voidwhichbinds:void-which-binds-custody-android`, at the same version, is the
+Android device custody heyarr's and Mnemosyne's apps share: the hardware-sealed keyring, the
+sealed X25519 secret, the on-disk layout and the Cruciform same-phone pairing URIs, behind a named
+`CustodyProfile` that keeps each app's enrolled phones enrolled. See
+[`custody-android/README.md`](custody-android/README.md).
+
 ### Same-device handoff (app-to-app deep link)
 
 An RP app running on the **same phone** as the Void-Which-Binds authenticator does not need a
@@ -461,8 +469,9 @@ Not built yet; this section is the pointer, not the plan.
 ## Licence
 
 Copyright (C) 2026 Rarebit One. The client library (everything outside `androidApp/`,
-`iosApp/` and `desktopApp/`, published as `one.rarebit.voidwhichbinds:void-which-binds-client`)
-is [Apache-2.0](LICENSE), as its POM already declares. Cruciform, the app in
+`iosApp/` and `desktopApp/`, published as `one.rarebit.voidwhichbinds:void-which-binds-client`
+and `one.rarebit.voidwhichbinds:void-which-binds-custody-android`) is [Apache-2.0](LICENSE), as
+their POMs declare; see [COPYRIGHT](COPYRIGHT) for where `custody-android/` came from. Cruciform, the app in
 `androidApp/`, `iosApp/` and `desktopApp/`, is AGPL-3.0: see each folder's `LICENSE`.
 
 ## Privacy

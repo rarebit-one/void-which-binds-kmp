@@ -1,8 +1,9 @@
 name: publish
 
 # Publishes the shared `void-which-binds-client` KMP artifact (all targets: metadata,
-# jvm, android, iosArm64, iosSimulatorArm64) to GitHub Packages for consumption
-# by relying-party apps (allthing-android, heyarr-mobile).
+# jvm, android, iosArm64, iosSimulatorArm64) and, at the same version, the Android
+# `void-which-binds-custody-android` (#156) to GitHub Packages for consumption by
+# relying-party apps.
 #
 # Triggers on a published GitHub Release or a pushed `v*` tag. Before publishing it
 # (1) fails if the tag does not match `version` in build.gradle.kts — a `v0.9.0`
@@ -65,9 +66,14 @@ jobs:
           echo "tag $TAG matches version $version"
       - name: test before publishing
         run: >-
-          ./gradlew jvmTest iosSimulatorArm64Test
+          ./gradlew jvmTest iosSimulatorArm64Test :custody-android:testDebugUnitTest
           --no-daemon --stacktrace
-      - name: publish void-which-binds-client to GitHub Packages
+      # void-which-binds-custody-android must name void-which-binds-client at this same version.
+      - name: check the custody publication
+        run: scripts/check-custody-publication.sh
+      # Publishes BOTH artifacts (the root's publications and :custody-android's `release`): the
+      # task runs in every project that has it, and only those two apply maven-publish.
+      - name: publish void-which-binds-client and void-which-binds-custody-android to GitHub Packages
         run: >-
           ./gradlew publishAllPublicationsToGitHubPackagesRepository
           --no-daemon --stacktrace

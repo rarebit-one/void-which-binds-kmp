@@ -25,6 +25,7 @@ This is the runbook, plus the map of what still has to be built to reach the ful
 | Same-device app-to-app deep link (`void-which-binds:login?…` from an RP app) | ✅ approval sheet proven on-device via `adb am start` against a live heyarr node (Test 5) |
 | Reverse same-device handoff (ADR-0006): "Send to `<app>` on this phone" from the invite screen | ✅ buttons resolve per installed RP; **end-to-end (RP joins → SAS on both apps → confirm here) needs the human finger (Test 6)** |
 | Membership op-set (ADR-0005): any member adds the next; Devices list + Remove | ✅ library proven vs live void-which-binds-go (14/14 vectors, phone→phone through the Go relay, Go RP honours `ops`); **on-device: upgrade-in-place + Devices list proven; a real second-phone pair/remove needs a second phone (Test 4b)** |
+| Relying-party custody (`custody-android`): an installed admission still counts after an upgrade | ✅ in CI on an emulator up to the Ed25519 check; **the "still enrolled" half needs a physical phone before each custody release (Test 7)** |
 | Recovery shares (SLIP-39, void-which-binds-go ADR-0011): restore from 2-of-3 shares, typed; split on the phone | ✅ library passes Trezor's 45 vectors + combines Go-made shares (JVM); **on-device restore from Go-made shares: Test 2e; split on the phone and restore elsewhere: Test 2f** |
 
 The commonMain "device brain" (identity derivation, self-enrolment, the
@@ -369,3 +370,30 @@ adb install -r androidApp/build/outputs/apk/debug/androidApp-debug.apk     # nev
 5. Negative: **Share invite…** to any text target shows the raw `void-which-binds:pair?…` tuple
    and nothing else; a login tuple can never be sent through this door (`uriFor`
    refuses it); cancelling on VERIFY leaves heyarr's join to time out with no admission.
+
+## Test 7 — custody: an installed admission still counts after an upgrade (every custody release)
+
+`custody-android` re-verifies a stored admission on every load: it counts only while it verifies as
+an add of this device's keys. That check goes through the root library's software Ed25519, over the
+platform's JCA providers. Some emulator images (CI's among them) ship a Conscrypt without Ed25519, so
+`KeyFactory("Ed25519")` falls through to the AndroidKeyStore and no software Ed25519 signature
+verifies there. On such an image `InstalledSecretTest.anInstalledAdmissionStillCounts` asserts only
+that the installed admission reads as retryable `STATE_UNAVAILABLE` and that nothing changed, and
+skips "counts as enrolled". So **before tagging a release that touches custody**, run it on a
+physical phone, where it must PASS, not skip:
+
+```sh
+adb devices                      # the phone, USB debugging on; note its serial
+ANDROID_SERIAL=<serial> ./gradlew :custody-android:connectedDebugAndroidTest \
+  -Pandroid.testInstrumentationRunnerArguments.class=one.rarebit.voidwhichbinds.custody.android.InstalledSecretTest
+# custody-android/build/outputs/androidTest-results/connected/**/TEST-*.xml:
+# anInstalledAdmissionStillCounts must have no <skipped/>, <failure/> or <error/>.
+```
+
+The test plants an installed device's layout (sealed seed, sealed X25519 key, admission) under both
+profiles' names in the test app's own storage and cleans up after itself; it never touches an
+installed relying-party app.
+
+For the end-to-end upgrade: on the same phone, install the app's previous release, pair it in, then
+install the build that takes the new library over it (same `applicationId`, higher `versionCode`).
+It must open already enrolled, with the same device key and no prompt to pair again.

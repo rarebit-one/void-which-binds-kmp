@@ -1,0 +1,172 @@
+class one/rarebit/voidwhichbinds/custody/android/AndroidBiometricGate : one/rarebit/voidwhichbinds/custody/android/BiometricGate
+  constructor(activity: androidx/fragment/app/FragmentActivity)  [(Landroidx/fragment/app/FragmentActivity;)V]
+  fun authenticate(title: kotlin/String, subtitle: kotlin/String): kotlin/Boolean  [(Ljava/lang/String;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;]
+interface one/rarebit/voidwhichbinds/custody/android/BiometricGate
+  fun authenticate(title: kotlin/String, subtitle: kotlin/String): kotlin/Boolean  [(Ljava/lang/String;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;]
+  fun gated(title: kotlin/String, subtitle: kotlin/String, block: kotlin/Function0<T0>): T0  [(Ljava/lang/String;Ljava/lang/String;Lkotlin/jvm/functions/Function0;)Ljava/lang/Object;]
+object one/rarebit/voidwhichbinds/custody/android/BiometricGate.None : one/rarebit/voidwhichbinds/custody/android/BiometricGate
+  fun authenticate(title: kotlin/String, subtitle: kotlin/String): kotlin/Boolean  [(Ljava/lang/String;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;]
+fun interface one/rarebit/voidwhichbinds/custody/android/CruciformAnnouncer
+  fun announceJoined(session: kotlin/String, deviceId: kotlin/String, sas: kotlin/String): kotlin/Boolean  [(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Z]
+companion object one/rarebit/voidwhichbinds/custody/android/CruciformAnnouncer.Companion
+  val None: one/rarebit/voidwhichbinds/custody/android/CruciformAnnouncer
+object one/rarebit/voidwhichbinds/custody/android/CruciformPairCallback
+  const val HOST: kotlin/String = "pair-joined"
+  const val SCHEME: kotlin/String = "cruciform"
+  fun joinedUri(session: kotlin/String, deviceId: kotlin/String, sas: kotlin/String): kotlin/String  [(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;]
+class one/rarebit/voidwhichbinds/custody/android/CustodyLostException : java/lang/Exception
+  val reason: one/rarebit/voidwhichbinds/custody/android/CustodyLostException.Reason
+  val retryable: kotlin/Boolean
+enum class one/rarebit/voidwhichbinds/custody/android/CustodyLostException.Reason : kotlin/Enum<one/rarebit/voidwhichbinds/custody/android/CustodyLostException.Reason>
+  entry SIGNING_KEY_MISSING
+  entry SIGNING_WRAP_KEY_MISSING
+  entry SIGNING_KEY_CORRUPT
+  entry SIGNING_KEY_UNDECRYPTABLE
+  entry SIGNING_KEY_UNAVAILABLE
+  entry ENCRYPTION_KEY_MISSING
+  entry ENCRYPTION_WRAP_KEY_MISSING
+  entry ENCRYPTION_KEY_CORRUPT
+  entry ENCRYPTION_KEY_UNDECRYPTABLE
+  entry ENCRYPTION_KEY_MISMATCH
+  entry ENCRYPTION_KEY_UNAVAILABLE
+  entry STATE_UNAVAILABLE
+  val retryable: kotlin/Boolean
+class one/rarebit/voidwhichbinds/custody/android/CustodyProfile
+  constructor(name: kotlin/String, stateDir: kotlin/String, deviceAlias: kotlin/String, secretWrapPrefix: kotlin/String, pairScheme: kotlin/String, appLabel: kotlin/String)  [(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V]
+  fun toString(): kotlin/String  [()Ljava/lang/String;]
+  val appLabel: kotlin/String
+  val deviceAlias: kotlin/String
+  val name: kotlin/String
+  val pairScheme: kotlin/String
+  val secretWrapPrefix: kotlin/String
+  val stateDir: kotlin/String
+companion object one/rarebit/voidwhichbinds/custody/android/CustodyProfile.Companion
+  val HEYARR: one/rarebit/voidwhichbinds/custody/android/CustodyProfile
+  val MNEMOSYNE: one/rarebit/voidwhichbinds/custody/android/CustodyProfile
+interface one/rarebit/voidwhichbinds/custody/android/DeviceEncKey
+  fun publicKey(): kotlin/ByteArray  [()[B]
+  fun recipientId(): kotlin/String  [()Ljava/lang/String;]
+  fun seed(): kotlin/ByteArray  [()[B]
+class one/rarebit/voidwhichbinds/custody/android/DeviceKeyInfo
+  constructor(deviceKey: kotlin/String, deviceEncKey: kotlin/String, tier: one/rarebit/voidwhichbinds/custody/android/KeyTier, certToken: kotlin/String?, userId: kotlin/String? = ..., knownOps: kotlin/collections/List<kotlin/String> = ...)  [(Ljava/lang/String;Ljava/lang/String;Lone/rarebit/voidwhichbinds/custody/android/KeyTier;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;)V]
+  fun equals(other: kotlin/Any?): kotlin/Boolean  [(Ljava/lang/Object;)Z]
+  fun hashCode(): kotlin/Int  [()I]
+  fun toString(): kotlin/String  [()Ljava/lang/String;]
+  val certToken: kotlin/String?
+  val deviceEncKey: kotlin/String
+  val deviceKey: kotlin/String
+  val isEnrolled: kotlin/Boolean
+  val knownOps: kotlin/collections/List<kotlin/String>
+  val tier: one/rarebit/voidwhichbinds/custody/android/KeyTier
+  val userId: kotlin/String?
+class one/rarebit/voidwhichbinds/custody/android/DeviceKeyring
+  constructor(context: android/content/Context, gate: one/rarebit/voidwhichbinds/custody/android/BiometricGate, profile: one/rarebit/voidwhichbinds/custody/android/CustodyProfile)  [(Landroid/content/Context;Lone/rarebit/voidwhichbinds/custody/android/BiometricGate;Lone/rarebit/voidwhichbinds/custody/android/CustodyProfile;)V]
+  fun certToken(): kotlin/String?  [()Ljava/lang/String;]
+  fun clearCert(): kotlin/Unit  [()V]
+  fun encryptionKey(): one/rarebit/voidwhichbinds/DeviceIdentity.EncryptionKey  [()Lone/rarebit/voidwhichbinds/DeviceIdentity$EncryptionKey;]
+  fun identity(): one/rarebit/voidwhichbinds/DeviceIdentity  [()Lone/rarebit/voidwhichbinds/DeviceIdentity;]
+  fun info(): one/rarebit/voidwhichbinds/custody/android/DeviceKeyInfo  [()Lone/rarebit/voidwhichbinds/custody/android/DeviceKeyInfo;]
+  fun isProvisioned(): kotlin/Boolean  [()Z]
+  fun knownOps(): kotlin/collections/List<kotlin/String>  [()Ljava/util/List;]
+  fun peek(): one/rarebit/voidwhichbinds/custody/android/DeviceKeyInfo?  [()Lone/rarebit/voidwhichbinds/custody/android/DeviceKeyInfo;]
+  fun recoveryRecipient(): kotlin/String?  [()Ljava/lang/String;]
+  fun resetCustody(): kotlin/Unit  [()V]
+  fun saveAdmission(admission: one/rarebit/voidwhichbinds/net/Admission): kotlin/Unit  [(Lone/rarebit/voidwhichbinds/net/Admission;)V]
+  fun saveOps(ops: kotlin/collections/List<kotlin/String>): kotlin/Unit  [(Ljava/util/List;)V]
+  fun saveRecoveryRecipient(key: kotlin/String): kotlin/Unit  [(Ljava/lang/String;)V]
+  fun userId(): kotlin/String?  [()Ljava/lang/String;]
+  val profile: one/rarebit/voidwhichbinds/custody/android/CustodyProfile
+companion object one/rarebit/voidwhichbinds/custody/android/DeviceKeyring.Companion
+  const val USER_AUTH_VALIDITY_SECONDS: kotlin/Int = 3600
+enum class one/rarebit/voidwhichbinds/custody/android/KeyTier : kotlin/Enum<one/rarebit/voidwhichbinds/custody/android/KeyTier>
+  entry STRONGBOX
+  entry TEE
+  entry SOFTWARE
+class one/rarebit/voidwhichbinds/custody/android/KeyringDeviceEncKey : one/rarebit/voidwhichbinds/custody/android/DeviceEncKey
+  constructor(keyring: one/rarebit/voidwhichbinds/custody/android/DeviceKeyring)  [(Lone/rarebit/voidwhichbinds/custody/android/DeviceKeyring;)V]
+  fun publicKey(): kotlin/ByteArray  [()[B]
+  fun seed(): kotlin/ByteArray  [()[B]
+interface one/rarebit/voidwhichbinds/custody/android/PairDeepLink
+companion object one/rarebit/voidwhichbinds/custody/android/PairDeepLink.Companion
+  const val ACTION_VIEW: kotlin/String = "android.intent.action.VIEW"
+  const val DONE_HOST: kotlin/String = "pair-done"
+  const val HOST: kotlin/String = "pair"
+  const val OUTCOME_REFUSED: kotlin/String = "refused"
+  const val PARAM: kotlin/String = "invite"
+  const val PARAM_OUTCOME: kotlin/String = "outcome"
+  const val PARAM_REASON: kotlin/String = "reason"
+  const val PARAM_SESSION: kotlin/String = "session"
+  fun doneUri(profile: one/rarebit/voidwhichbinds/custody/android/CustodyProfile): kotlin/String  [(Lone/rarebit/voidwhichbinds/custody/android/CustodyProfile;)Ljava/lang/String;]
+  fun inviteUri(profile: one/rarebit/voidwhichbinds/custody/android/CustodyProfile): kotlin/String  [(Lone/rarebit/voidwhichbinds/custody/android/CustodyProfile;)Ljava/lang/String;]
+  fun route(profile: one/rarebit/voidwhichbinds/custody/android/CustodyProfile, action: kotlin/String?, dataString: kotlin/String?): one/rarebit/voidwhichbinds/custody/android/PairDeepLink?  [(Lone/rarebit/voidwhichbinds/custody/android/CustodyProfile;Ljava/lang/String;Ljava/lang/String;)Lone/rarebit/voidwhichbinds/custody/android/PairDeepLink;]
+data class one/rarebit/voidwhichbinds/custody/android/PairDeepLink.Done : one/rarebit/voidwhichbinds/custody/android/PairDeepLink
+  constructor(session: kotlin/String?, outcome: kotlin/String? = ..., reason: kotlin/String? = ...)  [(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V]
+  fun component1(): kotlin/String?  [()Ljava/lang/String;]
+  fun component2(): kotlin/String?  [()Ljava/lang/String;]
+  fun component3(): kotlin/String?  [()Ljava/lang/String;]
+  fun copy(session: kotlin/String? = ..., outcome: kotlin/String? = ..., reason: kotlin/String? = ...): one/rarebit/voidwhichbinds/custody/android/PairDeepLink.Done  [(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Lone/rarebit/voidwhichbinds/custody/android/PairDeepLink$Done;]
+  fun equals(other: kotlin/Any?): kotlin/Boolean  [(Ljava/lang/Object;)Z]
+  fun hashCode(): kotlin/Int  [()I]
+  fun toString(): kotlin/String  [()Ljava/lang/String;]
+  val outcome: kotlin/String?
+  val reason: kotlin/String?
+  val refused: kotlin/Boolean
+  val session: kotlin/String?
+data class one/rarebit/voidwhichbinds/custody/android/PairDeepLink.Invalid : one/rarebit/voidwhichbinds/custody/android/PairDeepLink
+  constructor(message: kotlin/String)  [(Ljava/lang/String;)V]
+  fun component1(): kotlin/String  [()Ljava/lang/String;]
+  fun copy(message: kotlin/String = ...): one/rarebit/voidwhichbinds/custody/android/PairDeepLink.Invalid  [(Ljava/lang/String;)Lone/rarebit/voidwhichbinds/custody/android/PairDeepLink$Invalid;]
+  fun equals(other: kotlin/Any?): kotlin/Boolean  [(Ljava/lang/Object;)Z]
+  fun hashCode(): kotlin/Int  [()I]
+  fun toString(): kotlin/String  [()Ljava/lang/String;]
+  val message: kotlin/String
+data class one/rarebit/voidwhichbinds/custody/android/PairDeepLink.Invite : one/rarebit/voidwhichbinds/custody/android/PairDeepLink
+  constructor(inviteQr: kotlin/String)  [(Ljava/lang/String;)V]
+  fun component1(): kotlin/String  [()Ljava/lang/String;]
+  fun copy(inviteQr: kotlin/String = ...): one/rarebit/voidwhichbinds/custody/android/PairDeepLink.Invite  [(Ljava/lang/String;)Lone/rarebit/voidwhichbinds/custody/android/PairDeepLink$Invite;]
+  fun equals(other: kotlin/Any?): kotlin/Boolean  [(Ljava/lang/Object;)Z]
+  fun hashCode(): kotlin/Int  [()I]
+  fun toString(): kotlin/String  [()Ljava/lang/String;]
+  val inviteQr: kotlin/String
+interface one/rarebit/voidwhichbinds/custody/android/PairInvite
+companion object one/rarebit/voidwhichbinds/custody/android/PairInvite.Companion
+  fun check(raw: kotlin/String): one/rarebit/voidwhichbinds/custody/android/PairInvite  [(Ljava/lang/String;)Lone/rarebit/voidwhichbinds/custody/android/PairInvite;]
+data class one/rarebit/voidwhichbinds/custody/android/PairInvite.Invalid : one/rarebit/voidwhichbinds/custody/android/PairInvite
+  constructor(message: kotlin/String)  [(Ljava/lang/String;)V]
+  fun component1(): kotlin/String  [()Ljava/lang/String;]
+  fun copy(message: kotlin/String = ...): one/rarebit/voidwhichbinds/custody/android/PairInvite.Invalid  [(Ljava/lang/String;)Lone/rarebit/voidwhichbinds/custody/android/PairInvite$Invalid;]
+  fun equals(other: kotlin/Any?): kotlin/Boolean  [(Ljava/lang/Object;)Z]
+  fun hashCode(): kotlin/Int  [()I]
+  fun toString(): kotlin/String  [()Ljava/lang/String;]
+  val message: kotlin/String
+data class one/rarebit/voidwhichbinds/custody/android/PairInvite.Valid : one/rarebit/voidwhichbinds/custody/android/PairInvite
+  constructor(inviteQr: kotlin/String, relay: kotlin/String, session: kotlin/String, user: kotlin/String)  [(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V]
+  fun component1(): kotlin/String  [()Ljava/lang/String;]
+  fun component2(): kotlin/String  [()Ljava/lang/String;]
+  fun component3(): kotlin/String  [()Ljava/lang/String;]
+  fun component4(): kotlin/String  [()Ljava/lang/String;]
+  fun copy(inviteQr: kotlin/String = ..., relay: kotlin/String = ..., session: kotlin/String = ..., user: kotlin/String = ...): one/rarebit/voidwhichbinds/custody/android/PairInvite.Valid  [(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Lone/rarebit/voidwhichbinds/custody/android/PairInvite$Valid;]
+  fun equals(other: kotlin/Any?): kotlin/Boolean  [(Ljava/lang/Object;)Z]
+  fun hashCode(): kotlin/Int  [()I]
+  fun toString(): kotlin/String  [()Ljava/lang/String;]
+  val inviteQr: kotlin/String
+  val relay: kotlin/String
+  val session: kotlin/String
+  val user: kotlin/String
+interface one/rarebit/voidwhichbinds/custody/android/SpaceCrypto
+  fun decryptChange(spaceKey: kotlin/ByteArray, blob: kotlin/ByteArray): kotlin/ByteArray  [([B[B)[B]
+  fun encryptChange(spaceKey: kotlin/ByteArray, plaintext: kotlin/ByteArray): kotlin/ByteArray  [([B[B)[B]
+  fun newSpaceKey(): kotlin/ByteArray  [()[B]
+  fun openSpaceKey(sealing: kotlin/ByteArray, sealed: kotlin/ByteArray): kotlin/ByteArray  [([B[B)[B]
+  fun seal(spaceKey: kotlin/ByteArray, recipientPub: kotlin/ByteArray): kotlin/ByteArray  [([B[B)[B]
+  fun unwrap(wrapped: kotlin/ByteArray, recipientSeed: kotlin/ByteArray): kotlin/ByteArray  [([B[B)[B]
+file SpaceCryptoKt
+  fun parseX25519Recipient(id: kotlin/String): kotlin/ByteArray?  [(Ljava/lang/String;)[B]
+  fun x25519Recipient(publicKey: kotlin/ByteArray): kotlin/String  [([B)Ljava/lang/String;]
+object one/rarebit/voidwhichbinds/custody/android/VoidbindSpaceCrypto : one/rarebit/voidwhichbinds/custody/android/SpaceCrypto
+  fun decryptChange(spaceKey: kotlin/ByteArray, blob: kotlin/ByteArray): kotlin/ByteArray  [([B[B)[B]
+  fun encryptChange(spaceKey: kotlin/ByteArray, plaintext: kotlin/ByteArray): kotlin/ByteArray  [([B[B)[B]
+  fun newSpaceKey(): kotlin/ByteArray  [()[B]
+  fun openSpaceKey(sealing: kotlin/ByteArray, sealed: kotlin/ByteArray): kotlin/ByteArray  [([B[B)[B]
+  fun seal(spaceKey: kotlin/ByteArray, recipientPub: kotlin/ByteArray): kotlin/ByteArray  [([B[B)[B]
+  fun unwrap(wrapped: kotlin/ByteArray, recipientSeed: kotlin/ByteArray): kotlin/ByteArray  [([B[B)[B]
