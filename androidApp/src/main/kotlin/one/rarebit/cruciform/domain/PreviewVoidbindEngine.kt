@@ -39,6 +39,11 @@ class PreviewVoidbindEngine(initial: IdentityState = SampleData.activeState) : V
 
     override suspend fun refresh(): EngineResult<Unit> = EngineResult.Ready(Unit) // already seeded
 
+    override suspend fun resetDevice(): EngineResult<Unit> {
+        _identity.value = IdentityState.None
+        return EngineResult.Ready(Unit)
+    }
+
     override suspend fun createIdentity(): EngineResult<RecoveryBackup> {
         delay(400)
         _identity.value = SampleData.activeState

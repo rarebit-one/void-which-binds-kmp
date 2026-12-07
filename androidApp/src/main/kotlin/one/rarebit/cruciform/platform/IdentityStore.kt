@@ -248,6 +248,18 @@ class IdentityStore(private val prefs: SharedPreferences, private val sealed: Se
         prefs.edit().clear().apply()
     }
 
+    /**
+     * After a confirmed "set up again" (#161), once the device key itself is deleted: forget this
+     * phone's identity, its sealed X25519 key and its recovery copy, so it starts again as a new
+     * device. The recovery copy goes too: left behind, it would be the genesis key of an identity
+     * the phone no longer holds. The written recovery secret is unaffected.
+     */
+    fun discardDevice() {
+        sealed.delete(SEAL_RECOVERY)
+        sealed.delete(SEAL_ENC)
+        prefs.edit().clear().commit()
+    }
+
     private companion object {
         const val KEY_PUSH_ENDPOINT = "pushEndpoint"
         const val KEY_PUSH_PLANE = "pushPlane"

@@ -67,7 +67,7 @@ class DeviceVoidbindEngineTest {
     /** A second member, admitted by genesis (the recovery secret) — as a Restore would admit it. */
     private fun admitSibling(rawSecret: String): String {
         val user = UserIdentity.restore(rawSecret)
-        val sibling = SoftwareDeviceKeys().getOrCreate()
+        val sibling = SoftwareDeviceKeys().provision()
         val enc = DeviceIdentity.generateEncryptionKey()
         val device = DeviceIdentity(sibling.publicKey, enc.publicKey, enc.privateKey) { sibling.sign(it) }
         store.recordOps(listOf(Enrolment.selfEnrol(user, device, NOW)))
@@ -196,7 +196,12 @@ class DeviceVoidbindEngineTest {
             relay = { relay },
             clock = { NOW },
             membershipRps = emptyList(),
-            deviceKeys = { throw java.security.KeyStoreException("HAL error 0x1d") },
+            deviceKeys = object : DeviceKeys {
+                override fun custody(): DeviceCustody = throw java.security.KeyStoreException("HAL error 0x1d")
+                override fun open(): DeviceSigningKey = custody().let { error("unreachable") }
+                override fun provision(): DeviceSigningKey = custody().let { error("unreachable") }
+                override fun delete() = Unit
+            },
             defaultDeviceName = { "Test Phone" },
         )
 
@@ -561,8 +566,8 @@ class DeviceVoidbindEngineTest {
             relay = { relay },
             clock = { NOW },
             membershipRps = emptyList(),
-            deviceKeys = {
-                object : DeviceSigningKey {
+            deviceKeys = object : DeviceKeys by keys {
+                override fun open(): DeviceSigningKey = object : DeviceSigningKey {
                     override val publicKey: ByteArray get() = keys.publicKey
                     override fun sign(message: ByteArray): ByteArray = throw AuthenticationRequiredException("lapsed")
                     override fun backing(): HardwareBacking = HardwareBacking.TEE

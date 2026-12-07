@@ -75,6 +75,7 @@ class InviteCoordinatorTest {
         // Unused by the coordinator.
         override val identity: StateFlow<IdentityState> = MutableStateFlow(IdentityState.Loading)
         override suspend fun refresh(): EngineResult<Unit> = EngineResult.Ready(Unit)
+        override suspend fun resetDevice(): EngineResult<Unit> = EngineResult.Ready(Unit)
         override suspend fun createIdentity(): EngineResult<RecoveryBackup> = error("unused")
         override suspend fun restoreIdentity(recoverySecret: String): EngineResult<Unit> = error("unused")
         override suspend fun revealRecoverySecret(): EngineResult<RecoveryBackup> = error("unused")

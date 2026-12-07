@@ -49,14 +49,14 @@
         <error line="22" column="5" source="standard:function-naming" />
     </file>
     <file name="src/main/kotlin/one/rarebit/cruciform/ui/nav/CruciformNavHost.kt">
-        <error line="120" column="5" source="standard:function-naming" />
-        <error line="789" column="121" source="standard:max-line-length" />
+        <error line="127" column="5" source="standard:function-naming" />
+        <error line="855" column="121" source="standard:max-line-length" />
     </file>
     <file name="src/main/kotlin/one/rarebit/cruciform/ui/nav/FlowDialogs.kt">
         <error line="24" column="14" source="standard:function-naming" />
         <error line="41" column="14" source="standard:function-naming" />
         <error line="101" column="14" source="standard:function-naming" />
-        <error line="102" column="14" source="standard:function-naming" />
+        <error line="103" column="14" source="standard:function-naming" />
     </file>
     <file name="src/main/kotlin/one/rarebit/cruciform/ui/scan/QrScanner.kt">
         <error line="44" column="5" source="standard:function-naming" />

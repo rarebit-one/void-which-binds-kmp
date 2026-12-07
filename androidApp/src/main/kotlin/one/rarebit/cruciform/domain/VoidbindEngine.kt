@@ -27,8 +27,21 @@ interface VoidbindEngine {
     /** Current identity state; drives whether the app shows onboarding or home. */
     val identity: StateFlow<IdentityState>
 
-    /** Load identity state from the keystore (call on start). */
+    /**
+     * Load identity state from the keystore (call on start). Never makes a device key: a key
+     * that cannot be used lands in [IdentityState.CustodyLost] or
+     * [IdentityState.CustodyUnavailable], and "Try again" is another refresh.
+     */
     suspend fun refresh(): EngineResult<Unit>
+
+    /**
+     * "Set up again", after the user confirmed it on screen: delete this phone's device key and
+     * its identity data, so it can be created, restored or added again as a new device (#161).
+     * Decided again on the CURRENT state ([IdentityState.resetAllowed]): on a healthy key, or an
+     * unavailable one not yet past the bounded way out, it deletes nothing and is a `Failed`.
+     * The identity keeps listing the old device until another member removes it.
+     */
+    suspend fun resetDevice(): EngineResult<Unit>
 
     // --- Onboarding -----------------------------------------------------------
 

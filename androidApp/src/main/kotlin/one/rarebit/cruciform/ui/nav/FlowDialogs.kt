@@ -95,6 +95,7 @@ private fun titleFor(kind: EngineFailure.Kind): String = when (kind) {
     EngineFailure.Kind.CANCELLED -> "Cancelled"
     EngineFailure.Kind.EXPIRED -> "Expired"
     EngineFailure.Kind.NOT_YET -> "Not yet"
+    EngineFailure.Kind.DEVICE_KEY -> "Device key"
     EngineFailure.Kind.INTERNAL -> "Something went wrong"
 }
 

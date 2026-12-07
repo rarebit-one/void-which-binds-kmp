@@ -1,6 +1,8 @@
 package one.rarebit.cruciform.testing
 
 import android.content.SharedPreferences
+import one.rarebit.cruciform.domain.CustodyLostException
+import one.rarebit.cruciform.domain.DeviceCustody
 import one.rarebit.cruciform.domain.DeviceKeys
 import one.rarebit.cruciform.domain.DeviceSigningKey
 import one.rarebit.cruciform.domain.HardwareBacking
@@ -109,29 +111,74 @@ class InMemorySealer : SecretSealer {
 
 /**
  * A software device key: a real Ed25519 key (borrowed from a throwaway [UserIdentity],
- * which is the library's software Ed25519) so certs and ops it signs verify.
- * [authRequiredLoads] makes the next N [getOrCreate] calls throw like a hardware key
- * whose post-authentication window has lapsed.
+ * which is the library's software Ed25519) so certs and ops it signs verify. It keeps the
+ * hardware store's custody rules: [open] never makes a key, [provision] only over
+ * [DeviceCustody.NONE], and only [delete] removes one.
+ *
+ * [publicKey] is the key the first [provision] makes; each later one (after a [delete]) is
+ * new. [custodyOverride] makes [custody] report a state the phone can be in (a wrap key gone,
+ * a corrupt file, a keystore that cannot be read). [authRequiredLoads] makes the next N
+ * [open]/[provision] calls throw like a hardware key whose post-authentication window has
+ * lapsed; [signFailure] makes every signature throw it (a key that opens but will not sign).
  */
 class SoftwareDeviceKeys(private val backing: HardwareBacking = HardwareBacking.STRONGBOX) : DeviceKeys {
-    private val key = UserIdentity.create()
+    private var key = UserIdentity.create()
+    private var provisioned = false
+    var custodyOverride: DeviceCustody? = null
     var authRequiredLoads = 0
-    var loads = 0
+    var signFailure: Exception? = null
+    var provisions = 0
+        private set
+    var deletes = 0
         private set
 
     val publicKey: ByteArray get() = key.userPublicKey
 
-    override fun getOrCreate(): DeviceSigningKey {
-        loads++
+    override fun custody(): DeviceCustody =
+        custodyOverride ?: if (provisioned) DeviceCustody.PRESENT else DeviceCustody.NONE
+
+    override fun open(): DeviceSigningKey {
+        authCheck()
+        val state = custody()
+        state.lostReason()?.let { throw CustodyLostException(it, "no openable device key: $state") }
+        return signing(key)
+    }
+
+    override fun provision(): DeviceSigningKey {
+        authCheck()
+        val state = custody()
+        if (state != DeviceCustody.NONE) {
+            throw CustodyLostException(
+                state.lostReason() ?: CustodyLostException.Reason.KEY_UNAVAILABLE,
+                "refusing to provision over $state",
+            )
+        }
+        if (provisions > 0) key = UserIdentity.create()
+        provisions++
+        provisioned = true
+        return signing(key)
+    }
+
+    override fun delete() {
+        deletes++
+        provisioned = false
+        custodyOverride = null
+    }
+
+    private fun authCheck() {
         if (authRequiredLoads > 0) {
             authRequiredLoads--
             throw AuthenticationRequiredException("auth window lapsed")
         }
-        return object : DeviceSigningKey {
-            override val publicKey: ByteArray get() = key.userPublicKey
-            override fun sign(message: ByteArray): ByteArray = key.sign(message)
-            override fun backing(): HardwareBacking = backing
+    }
+
+    private fun signing(k: UserIdentity) = object : DeviceSigningKey {
+        override val publicKey: ByteArray get() = k.userPublicKey
+        override fun sign(message: ByteArray): ByteArray {
+            signFailure?.let { throw it }
+            return k.sign(message)
         }
+        override fun backing(): HardwareBacking = backing
     }
 }
 

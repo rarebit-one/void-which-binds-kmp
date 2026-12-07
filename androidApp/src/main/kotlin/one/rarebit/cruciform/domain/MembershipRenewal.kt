@@ -16,7 +16,8 @@ import one.rarebit.voidwhichbinds.MembershipOp
  * Pure decisions over the replica; [DeviceVoidbindEngine] records and pushes the op.
  */
 internal class MembershipRenewal(
-    private val deviceKeys: DeviceKeys,
+    /** This device's existing key; never provisions one (#161). */
+    private val deviceKey: () -> DeviceSigningKey,
     private val clock: () -> Long,
     private val dateLabel: (Long) -> String,
 ) {
@@ -39,7 +40,7 @@ internal class MembershipRenewal(
      * window is shut; the caller decides whether to prompt.
      */
     fun selfRenewal(persisted: IdentityStore.Persisted, onlyIfDue: Boolean): String? {
-        val ks = deviceKeys.getOrCreate()
+        val ks = deviceKey()
         val self = KeyRef.ed25519(ks.publicKey).render()
         val usr = usr(persisted)
         val now = clock()

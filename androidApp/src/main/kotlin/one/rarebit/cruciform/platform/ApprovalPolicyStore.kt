@@ -113,6 +113,14 @@ class ApprovalPolicyStore(private val prefs: SharedPreferences) :
         prefs.edit().clear().apply()
     }
 
+    /**
+     * Forget every site's policy (trust-on-first-use and pinned always-ask), keeping the audit
+     * trail. For a confirmed device reset (#161): a new identity asks consent again for every site.
+     */
+    fun clearPolicies() {
+        prefs.edit().remove(KEY_POLICIES).commit()
+    }
+
     private companion object {
         const val KEY_POLICIES = "policies"
         const val KEY_AUDIT = "audit"
