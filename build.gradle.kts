@@ -141,9 +141,11 @@ group = "one.rarebit.voidwhichbinds"
 // the remaining public throwing APIs (#146). For custody that fails closed (#157):
 // `DeviceIdentity.encryptionKeyOf` recomputes an X25519 public key from its private key, and the
 // Android `DeviceKeyStore` adds `custody` (NONE/PRESENT/WRAP_KEY_MISSING/CORRUPT/UNAVAILABLE),
-// `open` and `provision`, which never replace a seed, and `delete`; the seed is written atomically.
+// `open` and `provision`, which never replace a seed or the wrapping key of one, and `delete`, all
+// under a per-alias lock within the process; the seed is written atomically and parsed strictly.
 // `getOrCreate` still re-keys over a seed it cannot open, but no longer over one it merely could
-// not read (UNAVAILABLE throws).
+// not read (UNAVAILABLE throws). A software-signing failure in `sign` is a DeviceKeyStoreException,
+// never mistaken for the keystore refusing the key.
 version = "0.13.0"
 
 repositories {
