@@ -140,8 +140,10 @@ group = "one.rarebit.voidwhichbinds"
 // callers), the Go-parity fixes (#145; `Cert.deviceEnc` becomes an opaque String) and @Throws on
 // the remaining public throwing APIs (#146). For custody that fails closed (#157):
 // `DeviceIdentity.encryptionKeyOf` recomputes an X25519 public key from its private key, and the
-// Android `DeviceKeyStore` adds `custody`/`open`/`delete`, which never provision, and writes its
-// sealed seed atomically; `getOrCreate` is unchanged.
+// Android `DeviceKeyStore` adds `custody` (NONE/PRESENT/WRAP_KEY_MISSING/CORRUPT/UNAVAILABLE),
+// `open` and `provision`, which never replace a seed, and `delete`; the seed is written atomically.
+// `getOrCreate` still re-keys over a seed it cannot open, but no longer over one it merely could
+// not read (UNAVAILABLE throws).
 version = "0.13.0"
 
 repositories {

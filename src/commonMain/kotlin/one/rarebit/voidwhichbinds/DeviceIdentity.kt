@@ -76,12 +76,14 @@ class DeviceIdentity internal constructor(
         /**
          * The X25519 keypair whose private scalar is [privateKey], its public half recomputed.
          * Custody uses it to check a stored public key against the sealed private key it claims
-         * to belong to, rather than trusting the stored copy. Throws unless [privateKey] is 32 bytes.
+         * to belong to, rather than trusting the stored copy. The key holds a copy of [privateKey],
+         * so the caller may zero its own array. Throws unless [privateKey] is 32 bytes.
          */
         @Throws(Exception::class)
         fun encryptionKeyOf(privateKey: ByteArray): EncryptionKey {
             require(privateKey.size == X25519_KEY_BYTES) { "an X25519 private key is 32 bytes, not ${privateKey.size}" }
-            return EncryptionKey(privateKey, X25519.scalarMultBase(privateKey))
+            val copy = privateKey.copyOf()
+            return EncryptionKey(copy, X25519.scalarMultBase(copy))
         }
 
         private const val X25519_KEY_BYTES = 32

@@ -9,8 +9,9 @@ import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
 import java.nio.channels.FileChannel
-import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.FileAlreadyExistsException
 import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
 import java.security.KeyStore
@@ -46,22 +47,28 @@ actual class DeviceKeyStore private constructor(private val alias: String, priva
 
     /**
      * Android only: what this phone holds for one alias ([custody]), read without provisioning,
-     * prompting or decrypting. A caller that must never re-key an existing device (an app whose admission
-     * binds this key) checks this before [getOrCreate], which provisions a fresh key over a
-     * seed it cannot open.
+     * prompting or decrypting. A caller that must never re-key an existing device (an app whose
+     * admission binds this key) checks this and uses [open] / [provision], never [getOrCreate].
      */
     enum class Custody {
-        /** No sealed seed: nothing to lose, so provisioning is safe. */
+        /** Definitely no sealed seed (the file does not exist): nothing to lose, so provisioning is safe. */
         NONE,
 
-        /** A readable sealed seed and its wrapping key: [open] returns it. */
+        /** A well-formed sealed seed and its wrapping key: [open] returns it. */
         PRESENT,
 
         /** A sealed seed whose wrapping key is gone (a restore onto another phone, a wiped keystore). */
         WRAP_KEY_MISSING,
 
-        /** A sealed seed that cannot be read or parsed (an I/O error, a truncated file). */
-        UNREADABLE,
+        /** A sealed seed that was read but is not a sealed seed (truncated, overwritten): it is lost. */
+        CORRUPT,
+
+        /**
+         * The seed or its wrapping key could not be looked at right now: an I/O error, a stat that
+         * could not tell whether the file exists, or a keystore error. Nothing is known to be lost;
+         * retry, and never provision over it.
+         */
+        UNAVAILABLE,
     }
 
     /**
@@ -115,12 +122,23 @@ actual class DeviceKeyStore private constructor(private val alias: String, priva
         private const val GCM_TAG_BITS = 128
         private const val WRAP_KEY_BITS = 256
 
-        /** Android only: [alias]'s [Custody]. Keystore errors other than a missing key propagate. */
-        fun custody(alias: String): Custody = when {
-            !keyFile(alias).exists() -> Custody.NONE
-            readSealedOrNull(alias) == null -> Custody.UNREADABLE
-            loadWrapKey(alias) == null -> Custody.WRAP_KEY_MISSING
-            else -> Custody.PRESENT
+        /**
+         * Android only: [alias]'s [Custody]. A file is absent only when the filesystem says so; a
+         * stat, read or keystore failure is [Custody.UNAVAILABLE], never [Custody.NONE].
+         */
+        @Suppress("TooGenericExceptionCaught") // Any keystore failure is "cannot tell right now".
+        fun custody(alias: String): Custody {
+            val path = keyFile(alias).toPath()
+            if (Files.notExists(path, LinkOption.NOFOLLOW_LINKS)) return Custody.NONE
+            return try {
+                when {
+                    parseSealedOrNull(Files.readAllBytes(path)) == null -> Custody.CORRUPT
+                    loadWrapKey(alias) == null -> Custody.WRAP_KEY_MISSING
+                    else -> Custody.PRESENT
+                }
+            } catch (_: Exception) {
+                Custody.UNAVAILABLE
+            }
         }
 
         /**
@@ -134,24 +152,18 @@ actual class DeviceKeyStore private constructor(private val alias: String, priva
         }
 
         /**
-         * Android only: delete [alias]'s sealed seed and its wrapping key. Irreversible: the key is
-         * gone, and the next [getOrCreate] provisions a new one with a new public key.
+         * Android only: provision a NEW key under [alias], and only when its [custody] is
+         * [Custody.NONE]. Never replaces a seed: it throws [DeviceKeyStoreException] when one exists
+         * or its absence cannot be confirmed, including when one appears before the new seed is
+         * written. Like [getOrCreate], it throws [AuthenticationRequiredException] when the seal
+         * needs a fresh user authentication; nothing is written then, so the caller retries.
          */
-        fun delete(alias: String) {
-            KeyStore.getInstance(KEYSTORE).apply { load(null) }.deleteEntry(wrapKeyAlias(alias))
-            val f = keyFile(alias)
-            if (f.exists() && !f.delete()) throw DeviceKeyStoreException("could not delete the sealed key for '$alias'")
-        }
-
-        actual fun getOrCreate(alias: String, userAuthValiditySeconds: Int): DeviceKeyStore {
-            val existing = readSealedOrNull(alias)
-            if (existing != null && loadWrapKey(alias) != null) {
-                return DeviceKeyStore(alias, existing.publicKey)
-            }
-            // First provisioning: generate the Ed25519 seed, create the hardware
-            // wrapping key, seal the seed, persist. The seal (encrypt) is itself
-            // user-auth-gated, so this surfaces AuthenticationRequiredException the
-            // same way sign() does.
+        @Suppress("ThrowsCount") // Refused, needs authentication, or could not be written.
+        fun provision(alias: String, userAuthValiditySeconds: Int = 30): DeviceKeyStore {
+            val state = custody(alias)
+            if (state != Custody.NONE) throw DeviceKeyStoreException("refusing to provision over '$alias': $state")
+            // A wrapping key with no seed protects nothing (a provisioning interrupted before the
+            // seed was written): createWrapKey replaces it with one that has this auth window.
             val generated = Ed25519Engine.generate()
             val wrapKey = createWrapKey(alias, userAuthValiditySeconds)
             val sealed = try {
@@ -168,8 +180,47 @@ actual class DeviceKeyStore private constructor(private val alias: String, priva
             } finally {
                 generated.privateSeed.fill(0)
             }
-            writeSealed(alias, sealed)
+            try {
+                writeNewAtomically(keyFile(alias), encodeSealed(sealed))
+            } catch (e: IOException) {
+                throw DeviceKeyStoreException("could not write a new sealed key for '$alias'", e)
+            }
             return DeviceKeyStore(alias, sealed.publicKey)
+        }
+
+        /**
+         * Android only: delete [alias]'s sealed seed, then its wrapping key. Irreversible: the key
+         * is gone, and the next provisioning makes a new one with a new public key. The file goes
+         * first, so an interruption leaves only an orphan wrapping key, which reads as
+         * [Custody.NONE], rather than a seed without its key.
+         */
+        fun delete(alias: String) {
+            val path = keyFile(alias).toPath()
+            try {
+                Files.deleteIfExists(path)
+            } catch (e: IOException) {
+                throw DeviceKeyStoreException("could not delete the sealed key for '$alias'", e)
+            }
+            val ks = KeyStore.getInstance(KEYSTORE).apply { load(null) }
+            if (ks.containsAlias(wrapKeyAlias(alias))) ks.deleteEntry(wrapKeyAlias(alias))
+        }
+
+        /**
+         * On a [Custody.WRAP_KEY_MISSING] or [Custody.CORRUPT] seed this provisions a new key in
+         * its place (its long-standing behaviour); on [Custody.UNAVAILABLE] it throws
+         * [DeviceKeyStoreException] rather than replace a key it merely could not read.
+         */
+        actual fun getOrCreate(alias: String, userAuthValiditySeconds: Int): DeviceKeyStore = when (custody(alias)) {
+            Custody.PRESENT -> open(alias)
+
+            Custody.NONE -> provision(alias, userAuthValiditySeconds)
+
+            Custody.UNAVAILABLE -> throw DeviceKeyStoreException("the device key for '$alias' cannot be read right now")
+
+            Custody.WRAP_KEY_MISSING, Custody.CORRUPT -> {
+                delete(alias)
+                provision(alias, userAuthValiditySeconds)
+            }
         }
 
         // --- hardware wrapping key -----------------------------------------
@@ -228,7 +279,7 @@ actual class DeviceKeyStore private constructor(private val alias: String, priva
             return File(dir, "$alias.key")
         }
 
-        private fun writeSealed(alias: String, sealed: Sealed) {
+        private fun encodeSealed(sealed: Sealed): ByteArray {
             // length-prefixed: [pubLen][pub][ivLen][iv][ctLen][ct]
             val out = ArrayList<Byte>()
             fun put(b: ByteArray) {
@@ -242,21 +293,20 @@ actual class DeviceKeyStore private constructor(private val alias: String, priva
             put(sealed.publicKey)
             put(sealed.iv)
             put(sealed.ciphertext)
-            writeAtomically(keyFile(alias), out.toByteArray())
+            return out.toByteArray()
         }
 
-        private fun readSealedOrNull(alias: String): Sealed? {
-            val f = keyFile(alias)
-            if (!f.exists()) return null
-            return try {
-                readSealed(alias)
-            } catch (_: Exception) {
-                null
-            }
+        /** [bytes] as a sealed seed, or null when they are not one. */
+        @Suppress("TooGenericExceptionCaught")
+        private fun parseSealedOrNull(bytes: ByteArray): Sealed? = try {
+            parseSealed(bytes)
+        } catch (_: Exception) {
+            null
         }
 
-        private fun readSealed(alias: String): Sealed {
-            val bytes = keyFile(alias).readBytes()
+        private fun readSealed(alias: String): Sealed = parseSealed(keyFile(alias).readBytes())
+
+        private fun parseSealed(bytes: ByteArray): Sealed {
             var i = 0
             fun take(): ByteArray {
                 val n = ((bytes[i].toInt() and 0xFF) shl 24) or ((bytes[i + 1].toInt() and 0xFF) shl 16) or
@@ -272,10 +322,12 @@ actual class DeviceKeyStore private constructor(private val alias: String, priva
 }
 
 /**
- * Write [bytes] to [target] so a crash leaves the old file or the new one, never a torn
- * one: a temp file in the same dir, synced, then renamed over [target].
+ * Create [target] holding [bytes], whole or not at all: a temp file in the same dir, synced, then
+ * renamed into place, then the dir synced where the filesystem allows it. [target] must definitely
+ * not exist (the filesystem says so) just before the rename, or it throws
+ * [FileAlreadyExistsException] and writes nothing: a seed is never replaced.
  */
-private fun writeAtomically(target: File, bytes: ByteArray) {
+private fun writeNewAtomically(target: File, bytes: ByteArray) {
     val dir = target.absoluteFile.parentFile
     val tmp = File.createTempFile(".${target.name}.", ".tmp", dir)
     try {
@@ -283,19 +335,14 @@ private fun writeAtomically(target: File, bytes: ByteArray) {
             out.write(bytes)
             out.fd.sync()
         }
-        try {
-            Files.move(
-                tmp.toPath(),
-                target.toPath(),
-                StandardCopyOption.ATOMIC_MOVE,
-                StandardCopyOption.REPLACE_EXISTING,
-            )
-        } catch (_: AtomicMoveNotSupportedException) {
-            Files.move(tmp.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
+        if (!Files.notExists(target.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+            throw FileAlreadyExistsException(target.path)
         }
+        Files.move(tmp.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE)
+        @Suppress("TooGenericExceptionCaught")
         try {
             FileChannel.open(dir.toPath(), StandardOpenOption.READ).use { it.force(true) }
-        } catch (_: IOException) {
+        } catch (_: Exception) {
             // Not every filesystem lets a directory be opened to sync; the rename stands.
         }
     } finally {

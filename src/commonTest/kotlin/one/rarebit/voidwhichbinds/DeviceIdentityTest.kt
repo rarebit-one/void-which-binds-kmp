@@ -12,6 +12,8 @@ class DeviceIdentityTest {
         val reopened = DeviceIdentity.encryptionKeyOf(generated.privateKey)
         assertContentEquals(generated.publicKey, reopened.publicKey)
         assertContentEquals(generated.privateKey, reopened.privateKey)
+        generated.privateKey.fill(0)
+        assertFalse(reopened.privateKey.all { it == 0.toByte() }, "the key holds its own copy")
     }
 
     @Test
