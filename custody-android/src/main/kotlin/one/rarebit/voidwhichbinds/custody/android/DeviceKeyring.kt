@@ -14,9 +14,7 @@ import java.io.File
 import java.io.IOException
 import java.nio.file.Files
 import java.security.GeneralSecurityException
-import java.security.InvalidKeyException
 import java.security.ProviderException
-import javax.crypto.AEADBadTagException
 
 /** The honest hardware tier of the device signing key's wrapping key (never over-stated). */
 enum class KeyTier { STRONGBOX, TEE, SOFTWARE }
@@ -86,6 +84,7 @@ class DeviceKeyring internal constructor(
     val profile: CustodyProfile,
     private val signing: SigningKeys,
     wrapKeys: WrapKeys,
+    private val platformVerifiesEd25519: () -> Boolean = Ed25519Check::platformVerifies,
 ) {
     constructor(context: Context, gate: BiometricGate, profile: CustodyProfile) :
         this(context, gate, profile, SigningKeys.Android, WrapKeys.Android)
@@ -102,7 +101,10 @@ class DeviceKeyring internal constructor(
     private val custody = ProfileCustody.of(app.filesDir, profile)
     private val alias get() = profile.deviceAlias
 
-    /** True once the sealed signing key's file exists on this phone (no prompt, no keystore call). */
+    /**
+     * True once the sealed signing key's file exists on this phone (no prompt, no keystore call).
+     * A quick probe only: a stat that fails reads false here, and nothing decides custody from it.
+     */
     fun isProvisioned(): Boolean = files.isProvisioned()
 
     /**
@@ -169,14 +171,9 @@ class DeviceKeyring internal constructor(
      * signer prompts through the gate when the window has lapsed, and maps a key the keystore
      * refuses to [CustodyLostException]. Rebuild it after [resetCustody].
      */
-    fun identity(): DeviceIdentity {
-        keyStore() // provisions on a fresh install; any prompt happens here, outside the lock
-        return custody.locked {
-            val ks = openSigningKey()
-            val enc = encryptionKey()
-            DeviceIdentity(ks.publicKey().bytes, enc.publicKey, enc.privateKey) { message ->
-                gate.gated("Sign with device key", "Confirm it's you to prove possession") { sign(ks, message) }
-            }
+    fun identity(): DeviceIdentity = withProvisionedKeys { ks, enc ->
+        DeviceIdentity(ks.publicKey().bytes, enc.publicKey, enc.privateKey) { message ->
+            gate.gated("Sign with device key", "Confirm it's you to prove possession") { sign(ks, message) }
         }
     }
 
@@ -275,7 +272,9 @@ class DeviceKeyring internal constructor(
         attempt { signing.delete(alias) }
         files.strayTempFiles().forEach { attempt { deleteFile(it) } }
         if (failures.isEmpty()) {
-            for (f in listOf(files.certFile(), files.opsFile(), files.recoveryFile())) attempt { deleteFile(f) }
+            // The admission goes last of all, so an interrupted reset never leaves a stale recovery
+            // recipient or replica beside a fresh install.
+            for (f in listOf(files.recoveryFile(), files.opsFile(), files.certFile())) attempt { deleteFile(f) }
         }
         if (failures.isNotEmpty()) {
             throw IOException(
@@ -287,9 +286,19 @@ class DeviceKeyring internal constructor(
     }
 
     /** Snapshot for the UI. Provisions the keys on a fresh install; any prompt is shown outside the lock. */
-    fun info(): DeviceKeyInfo {
-        keyStore()
-        return custody.locked { snapshot(openSigningKey(), encryptionKey()) }
+    fun info(): DeviceKeyInfo = withProvisionedKeys { ks, enc -> snapshot(ks, enc) }
+
+    /**
+     * Provision on a fresh install (any prompt outside the lock), then open both keys under one
+     * lock and run [block]. The open re-decides from disk: a [resetCustody] that lands in between
+     * leaves a fresh install, which is provisioned again rather than reported as a missing key.
+     */
+    private inline fun <T> withProvisionedKeys(block: (DeviceKeyStore, DeviceIdentity.EncryptionKey) -> T): T {
+        repeat(PROVISION_ATTEMPTS) {
+            keyStore()
+            custody.locked { if (!isFreshForSigning()) return block(openSigningKey(), encryptionKey()) }
+        }
+        throw CustodyLostException(Reason.SIGNING_KEY_UNAVAILABLE, "custody kept being reset while it was opened")
     }
 
     /** A fresh install as far as the signing key goes: no sealed seed and no admission to bind it. */
@@ -307,6 +316,13 @@ class DeviceKeyring internal constructor(
         throw CustodyLostException(Reason.SIGNING_KEY_UNAVAILABLE, "the keystore could not create a signing key", e)
     } catch (e: ProviderException) {
         throw CustodyLostException(Reason.SIGNING_KEY_UNAVAILABLE, "the keystore could not create a signing key", e)
+    } catch (e: IllegalStateException) {
+        // What some releases throw for an auth-bound key when no secure lock screen is set.
+        throw CustodyLostException(
+            Reason.SIGNING_KEY_UNAVAILABLE,
+            "the keystore could not create a signing key (is a secure lock screen set?)",
+            e,
+        )
     }
 
     private fun openSigningKey(): DeviceKeyStore = signingStateOrNull(signing.custody(alias))?.let { throw it }
@@ -321,11 +337,16 @@ class DeviceKeyring internal constructor(
         when (state) {
             DeviceKeyStore.Custody.PRESENT -> null
 
-            DeviceKeyStore.Custody.NONE -> CustodyLostException(
-                Reason.SIGNING_KEY_MISSING,
-                "custody state is stored, but there is no sealed signing key",
-                cause,
-            )
+            DeviceKeyStore.Custody.NONE -> if (files.admissionStored()) {
+                CustodyLostException(
+                    Reason.SIGNING_KEY_MISSING,
+                    "an admission is stored, but there is no sealed signing key",
+                    cause,
+                )
+            } else {
+                // No key and nothing binding one: a reset (or a first run) is in progress.
+                CustodyLostException(Reason.SIGNING_KEY_UNAVAILABLE, "there is no signing key yet; retry", cause)
+            }
 
             DeviceKeyStore.Custody.WRAP_KEY_MISSING -> CustodyLostException(
                 Reason.SIGNING_WRAP_KEY_MISSING,
@@ -347,36 +368,41 @@ class DeviceKeyring internal constructor(
         }
 
     /**
-     * Sign with [ks]. A refusal for want of authentication goes to the gate; any other failure is
-     * named by re-reading custody: a seed that is no longer [DeviceKeyStore.Custody.PRESENT] says
-     * why, a keystore that refuses a present seed is [Reason.SIGNING_KEY_UNDECRYPTABLE], and
-     * anything else is retryable.
+     * Sign with [ks], naming any failure ([classifyKeystoreFailure]). A demand for authentication,
+     * or a locked phone, goes to the gate. Otherwise custody is re-read first: a seed that is no
+     * longer [DeviceKeyStore.Custody.PRESENT] says why. Then a refusal the keystore marks permanent
+     * (invalidated, corrupted, a failed tag) is [Reason.SIGNING_KEY_UNDECRYPTABLE], a seed the
+     * cipher cannot use is [Reason.SIGNING_KEY_CORRUPT], and anything else, including a plain
+     * `InvalidKeyException` from a busy secure element, is retryable.
      */
     @Suppress("TooGenericExceptionCaught")
     private fun sign(ks: DeviceKeyStore, message: ByteArray): ByteArray = try {
         signing.sign(ks, message)
     } catch (e: AuthenticationRequiredException) {
         throw e
-    } catch (e: AEADBadTagException) {
-        throw signingFailure(e, refused = true)
-    } catch (e: InvalidKeyException) {
-        // Includes KeyPermanentlyInvalidatedException.
-        throw signingFailure(e, refused = true)
     } catch (e: Exception) {
-        throw signingFailure(e, refused = false)
-    }
+        val verdict = classifyKeystoreFailure(e, signing.errors)
+        if (verdict ==
+            KeystoreVerdict.AUTHENTICATE
+        ) {
+            throw AuthenticationRequiredException("device authentication required to sign", e)
+        }
+        throw custody.locked { signingStateOrNull(signing.custody(alias), e) } ?: when (verdict) {
+            KeystoreVerdict.LOST -> CustodyLostException(
+                Reason.SIGNING_KEY_UNDECRYPTABLE,
+                "the keystore refuses the sealed signing key for good",
+                e,
+            )
 
-    private fun signingFailure(e: Exception, refused: Boolean): CustodyLostException =
-        custody.locked { signingStateOrNull(signing.custody(alias), e) }
-            ?: if (refused) {
-                CustodyLostException(
-                    Reason.SIGNING_KEY_UNDECRYPTABLE,
-                    "the keystore refuses to open the sealed signing key",
-                    e,
-                )
-            } else {
-                CustodyLostException(Reason.SIGNING_KEY_UNAVAILABLE, "signing failed", e)
-            }
+            KeystoreVerdict.CORRUPT -> CustodyLostException(
+                Reason.SIGNING_KEY_CORRUPT,
+                "the sealed signing key is unusable",
+                e,
+            )
+
+            else -> CustodyLostException(Reason.SIGNING_KEY_UNAVAILABLE, "signing failed; retry", e)
+        }
+    }
 
     /** Provision the X25519 key on a fresh install, writing nothing over an existing file. */
     private fun provisionEncryptionKey(): DeviceIdentity.EncryptionKey {
@@ -425,14 +451,29 @@ class DeviceKeyring internal constructor(
     private fun admission(keys: ProfileCustody.PublicKeys? = null): Admitted? {
         // An unreadable or non-add op is refused before any key is opened.
         val stored = files.certToken()?.let { token ->
-            runCatching { MembershipOp.verify(token) }.getOrNull()
-                ?.takeIf { it.kind == MembershipOp.Kind.ADD }
-                ?.let { Admitted(token, it) }
+            verifiedOrNull(token)?.takeIf { it.kind == MembershipOp.Kind.ADD }?.let { Admitted(token, it) }
         } ?: return null
         val own = keys ?: publicKeys()
         return stored.takeIf {
             own != null && it.op.device == own.deviceKey && it.op.deviceEnc == own.deviceEncKey
         }
+    }
+
+    /**
+     * [token] verified, or null when it is not a valid op (a truncated or foreign file reads as not
+     * enrolled). A platform that cannot verify Ed25519 at all ([Ed25519Check]) is not a verdict on
+     * the admission: that, and any other failure to check, is [Reason.STATE_UNAVAILABLE].
+     */
+    @Suppress("TooGenericExceptionCaught")
+    private fun verifiedOrNull(token: String): MembershipOp? = try {
+        MembershipOp.verify(token)
+    } catch (e: MembershipOp.OpException) {
+        if (e.failure == MembershipOp.Failure.BAD_SIGNATURE && !platformVerifiesEd25519()) {
+            throw CustodyLostException(Reason.STATE_UNAVAILABLE, "this phone cannot verify Ed25519 signatures", e)
+        }
+        null
+    } catch (e: Exception) {
+        throw CustodyLostException(Reason.STATE_UNAVAILABLE, "the admission could not be checked", e)
     }
 
     private fun snapshot(ks: DeviceKeyStore, enc: DeviceIdentity.EncryptionKey): DeviceKeyInfo {
@@ -458,5 +499,7 @@ class DeviceKeyring internal constructor(
 
         /** The sealed-secret name of the X25519 private key (`<stateDir>/secret.enc`). */
         const val ENC_SECRET = "enc"
+
+        private const val PROVISION_ATTEMPTS = 3
     }
 }

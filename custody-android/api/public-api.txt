@@ -1,0 +1,183 @@
+class one.rarebit.voidwhichbinds.custody.android.AndroidBiometricGate : one.rarebit.voidwhichbinds.custody.android.BiometricGate
+  constructor (Landroidx/fragment/app/FragmentActivity;)V
+  fun authenticate(Ljava/lang/String;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+class one.rarebit.voidwhichbinds.custody.android.BiometricGate
+  fun authenticate(Ljava/lang/String;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+  fun gated(Ljava/lang/String;Ljava/lang/String;Lkotlin/jvm/functions/Function0;)Ljava/lang/Object;
+class one.rarebit.voidwhichbinds.custody.android.BiometricGate.None : one.rarebit.voidwhichbinds.custody.android.BiometricGate
+  fun authenticate(Ljava/lang/String;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+class one.rarebit.voidwhichbinds.custody.android.CruciformAnnouncer
+  fun announceJoined(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Z
+class one.rarebit.voidwhichbinds.custody.android.CruciformAnnouncer.Companion
+  val None ()Lone/rarebit/voidwhichbinds/custody/android/CruciformAnnouncer;
+class one.rarebit.voidwhichbinds.custody.android.CruciformPairCallback
+  fun joinedUri(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;
+  val HOST null
+  val SCHEME null
+class one.rarebit.voidwhichbinds.custody.android.CustodyLostException : java.lang.Exception
+  constructor (Lone/rarebit/voidwhichbinds/custody/android/CustodyLostException$Reason;Ljava/lang/String;Ljava/lang/Throwable;)V
+  val reason ()Lone/rarebit/voidwhichbinds/custody/android/CustodyLostException$Reason;
+  val retryable ()Z
+class one.rarebit.voidwhichbinds.custody.android.CustodyLostException.Reason : kotlin.Enum
+  entry SIGNING_KEY_MISSING
+  entry SIGNING_WRAP_KEY_MISSING
+  entry SIGNING_KEY_CORRUPT
+  entry SIGNING_KEY_UNDECRYPTABLE
+  entry SIGNING_KEY_UNAVAILABLE
+  entry ENCRYPTION_KEY_MISSING
+  entry ENCRYPTION_WRAP_KEY_MISSING
+  entry ENCRYPTION_KEY_CORRUPT
+  entry ENCRYPTION_KEY_UNDECRYPTABLE
+  entry ENCRYPTION_KEY_MISMATCH
+  entry ENCRYPTION_KEY_UNAVAILABLE
+  entry STATE_UNAVAILABLE
+  val retryable ()Z
+class one.rarebit.voidwhichbinds.custody.android.CustodyProfile
+  constructor (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V
+  fun toString()Ljava/lang/String;
+  val appLabel ()Ljava/lang/String;
+  val deviceAlias ()Ljava/lang/String;
+  val name ()Ljava/lang/String;
+  val pairScheme ()Ljava/lang/String;
+  val secretWrapPrefix ()Ljava/lang/String;
+  val stateDir ()Ljava/lang/String;
+class one.rarebit.voidwhichbinds.custody.android.CustodyProfile.Companion
+  val HEYARR ()Lone/rarebit/voidwhichbinds/custody/android/CustodyProfile;
+  val MNEMOSYNE ()Lone/rarebit/voidwhichbinds/custody/android/CustodyProfile;
+class one.rarebit.voidwhichbinds.custody.android.DeviceEncKey
+  fun publicKey()[B
+  fun recipientId()Ljava/lang/String;
+  fun seed()[B
+class one.rarebit.voidwhichbinds.custody.android.DeviceKeyInfo
+  constructor (Ljava/lang/String;Ljava/lang/String;Lone/rarebit/voidwhichbinds/custody/android/KeyTier;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;)V
+  fun component1()Ljava/lang/String;
+  fun component2()Ljava/lang/String;
+  fun component3()Lone/rarebit/voidwhichbinds/custody/android/KeyTier;
+  fun component4()Ljava/lang/String;
+  fun component5()Ljava/lang/String;
+  fun component6()Ljava/util/List;
+  fun copy(Ljava/lang/String;Ljava/lang/String;Lone/rarebit/voidwhichbinds/custody/android/KeyTier;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;)Lone/rarebit/voidwhichbinds/custody/android/DeviceKeyInfo;
+  fun equals(Ljava/lang/Object;)Z
+  fun hashCode()I
+  fun toString()Ljava/lang/String;
+  val certToken ()Ljava/lang/String;
+  val deviceEncKey ()Ljava/lang/String;
+  val deviceKey ()Ljava/lang/String;
+  val isEnrolled ()Z
+  val knownOps ()Ljava/util/List;
+  val tier ()Lone/rarebit/voidwhichbinds/custody/android/KeyTier;
+  val userId ()Ljava/lang/String;
+class one.rarebit.voidwhichbinds.custody.android.DeviceKeyring
+  constructor (Landroid/content/Context;Lone/rarebit/voidwhichbinds/custody/android/BiometricGate;Lone/rarebit/voidwhichbinds/custody/android/CustodyProfile;)V
+  fun certToken()Ljava/lang/String;
+  fun clearCert()V
+  fun encryptionKey()Lone/rarebit/voidwhichbinds/DeviceIdentity$EncryptionKey;
+  fun identity()Lone/rarebit/voidwhichbinds/DeviceIdentity;
+  fun info()Lone/rarebit/voidwhichbinds/custody/android/DeviceKeyInfo;
+  fun isProvisioned()Z
+  fun keyStore()Lone/rarebit/voidwhichbinds/DeviceKeyStore;
+  fun knownOps()Ljava/util/List;
+  fun peek()Lone/rarebit/voidwhichbinds/custody/android/DeviceKeyInfo;
+  fun recoveryRecipient()Ljava/lang/String;
+  fun resetCustody()V
+  fun saveAdmission(Lone/rarebit/voidwhichbinds/net/Admission;)V
+  fun saveOps(Ljava/util/List;)V
+  fun saveRecoveryRecipient(Ljava/lang/String;)V
+  fun tier(Lone/rarebit/voidwhichbinds/DeviceKeyStore;)Lone/rarebit/voidwhichbinds/custody/android/KeyTier;
+  fun userId()Ljava/lang/String;
+  val profile ()Lone/rarebit/voidwhichbinds/custody/android/CustodyProfile;
+class one.rarebit.voidwhichbinds.custody.android.DeviceKeyring.Companion
+  val ENC_SECRET null
+  val USER_AUTH_VALIDITY_SECONDS null
+class one.rarebit.voidwhichbinds.custody.android.KeyTier : kotlin.Enum
+  entry STRONGBOX
+  entry TEE
+  entry SOFTWARE
+class one.rarebit.voidwhichbinds.custody.android.KeyringDeviceEncKey : one.rarebit.voidwhichbinds.custody.android.DeviceEncKey
+  constructor (Lone/rarebit/voidwhichbinds/custody/android/DeviceKeyring;)V
+  fun publicKey()[B
+  fun seed()[B
+class one.rarebit.voidwhichbinds.custody.android.PairDeepLink
+class one.rarebit.voidwhichbinds.custody.android.PairDeepLink.Companion
+  fun doneUri(Lone/rarebit/voidwhichbinds/custody/android/CustodyProfile;)Ljava/lang/String;
+  fun inviteUri(Lone/rarebit/voidwhichbinds/custody/android/CustodyProfile;)Ljava/lang/String;
+  fun route(Lone/rarebit/voidwhichbinds/custody/android/CustodyProfile;Ljava/lang/String;Ljava/lang/String;)Lone/rarebit/voidwhichbinds/custody/android/PairDeepLink;
+  val ACTION_VIEW null
+  val DONE_HOST null
+  val HOST null
+  val OUTCOME_REFUSED null
+  val PARAM null
+  val PARAM_OUTCOME null
+  val PARAM_REASON null
+  val PARAM_SESSION null
+class one.rarebit.voidwhichbinds.custody.android.PairDeepLink.Done : one.rarebit.voidwhichbinds.custody.android.PairDeepLink
+  constructor (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V
+  fun component1()Ljava/lang/String;
+  fun component2()Ljava/lang/String;
+  fun component3()Ljava/lang/String;
+  fun copy(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Lone/rarebit/voidwhichbinds/custody/android/PairDeepLink$Done;
+  fun equals(Ljava/lang/Object;)Z
+  fun hashCode()I
+  fun toString()Ljava/lang/String;
+  val outcome ()Ljava/lang/String;
+  val reason ()Ljava/lang/String;
+  val refused ()Z
+  val session ()Ljava/lang/String;
+class one.rarebit.voidwhichbinds.custody.android.PairDeepLink.Invalid : one.rarebit.voidwhichbinds.custody.android.PairDeepLink
+  constructor (Ljava/lang/String;)V
+  fun component1()Ljava/lang/String;
+  fun copy(Ljava/lang/String;)Lone/rarebit/voidwhichbinds/custody/android/PairDeepLink$Invalid;
+  fun equals(Ljava/lang/Object;)Z
+  fun hashCode()I
+  fun toString()Ljava/lang/String;
+  val message ()Ljava/lang/String;
+class one.rarebit.voidwhichbinds.custody.android.PairDeepLink.Invite : one.rarebit.voidwhichbinds.custody.android.PairDeepLink
+  constructor (Ljava/lang/String;)V
+  fun component1()Ljava/lang/String;
+  fun copy(Ljava/lang/String;)Lone/rarebit/voidwhichbinds/custody/android/PairDeepLink$Invite;
+  fun equals(Ljava/lang/Object;)Z
+  fun hashCode()I
+  fun toString()Ljava/lang/String;
+  val inviteQr ()Ljava/lang/String;
+class one.rarebit.voidwhichbinds.custody.android.PairInvite
+class one.rarebit.voidwhichbinds.custody.android.PairInvite.Companion
+  fun check(Ljava/lang/String;)Lone/rarebit/voidwhichbinds/custody/android/PairInvite;
+class one.rarebit.voidwhichbinds.custody.android.PairInvite.Invalid : one.rarebit.voidwhichbinds.custody.android.PairInvite
+  constructor (Ljava/lang/String;)V
+  fun component1()Ljava/lang/String;
+  fun copy(Ljava/lang/String;)Lone/rarebit/voidwhichbinds/custody/android/PairInvite$Invalid;
+  fun equals(Ljava/lang/Object;)Z
+  fun hashCode()I
+  fun toString()Ljava/lang/String;
+  val message ()Ljava/lang/String;
+class one.rarebit.voidwhichbinds.custody.android.PairInvite.Valid : one.rarebit.voidwhichbinds.custody.android.PairInvite
+  constructor (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V
+  fun component1()Ljava/lang/String;
+  fun component2()Ljava/lang/String;
+  fun component3()Ljava/lang/String;
+  fun component4()Ljava/lang/String;
+  fun copy(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Lone/rarebit/voidwhichbinds/custody/android/PairInvite$Valid;
+  fun equals(Ljava/lang/Object;)Z
+  fun hashCode()I
+  fun toString()Ljava/lang/String;
+  val inviteQr ()Ljava/lang/String;
+  val relay ()Ljava/lang/String;
+  val session ()Ljava/lang/String;
+  val user ()Ljava/lang/String;
+class one.rarebit.voidwhichbinds.custody.android.SpaceCrypto
+  fun decryptChange([B[B)[B
+  fun encryptChange([B[B)[B
+  fun newSpaceKey()[B
+  fun openSpaceKey([B[B)[B
+  fun seal([B[B)[B
+  fun unwrap([B[B)[B
+file SpaceCryptoKt
+  fun parseX25519Recipient(Ljava/lang/String;)[B
+  fun x25519Recipient([B)Ljava/lang/String;
+class one.rarebit.voidwhichbinds.custody.android.VoidbindSpaceCrypto : one.rarebit.voidwhichbinds.custody.android.SpaceCrypto
+  fun decryptChange([B[B)[B
+  fun encryptChange([B[B)[B
+  fun newSpaceKey()[B
+  fun openSpaceKey([B[B)[B
+  fun seal([B[B)[B
+  fun unwrap([B[B)[B

@@ -8,10 +8,7 @@ import java.io.IOException
 import java.nio.file.FileAlreadyExistsException
 import java.nio.file.Files
 import java.security.GeneralSecurityException
-import java.security.InvalidAlgorithmParameterException
-import java.security.InvalidKeyException
 import java.security.ProviderException
-import javax.crypto.AEADBadTagException
 import javax.crypto.Cipher
 import javax.crypto.spec.GCMParameterSpec
 
@@ -46,7 +43,15 @@ internal class SealedSecretStore(
      * existing wrapping key with no file protects nothing, so it is reused.
      */
     fun sealNew(name: String, secret: ByteArray) = custody.locked {
-        val key = keystore { wrapKeys.load(wrapAlias(profile, name)) } ?: wrapKeys.create(wrapAlias(profile, name))
+        // Refuse before touching the wrapping key, so a file whose key is missing is never re-keyed.
+        if (file(
+                name,
+            ).existsOrThrow(Reason.ENCRYPTION_KEY_UNAVAILABLE)
+        ) {
+            throw FileAlreadyExistsException(file(name).path)
+        }
+        val key =
+            lookup(file(name)) { wrapKeys.load(wrapAlias(profile, name)) } ?: wrapKeys.create(wrapAlias(profile, name))
         val cipher = Cipher.getInstance(TRANSFORMATION).apply { init(Cipher.ENCRYPT_MODE, key) }
         val ct = cipher.doFinal(secret)
         writeAtomically(file(name), SealedFrame.encode(cipher.iv, ct), replace = false)
@@ -73,7 +78,7 @@ internal class SealedSecretStore(
         }
         val (iv, ct) = SealedFrame.decodeOrNull(bytes)
             ?: throw CustodyLostException(Reason.ENCRYPTION_KEY_CORRUPT, "${f.name} is not a sealed frame")
-        val key = keystore { wrapKeys.load(wrapAlias(profile, name)) }
+        val key = lookup(f) { wrapKeys.load(wrapAlias(profile, name)) }
             ?: throw CustodyLostException(
                 Reason.ENCRYPTION_WRAP_KEY_MISSING,
                 "${f.name} is sealed, but its wrapping key is not in the keystore",
@@ -81,28 +86,56 @@ internal class SealedSecretStore(
         return decrypt(f, key, iv, ct)
     }
 
-    @Suppress("ThrowsCount") // One reason per way the keystore can refuse.
     private fun decrypt(f: File, key: javax.crypto.SecretKey, iv: ByteArray, ct: ByteArray): ByteArray = try {
         Cipher.getInstance(TRANSFORMATION).run {
             init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(GCM_TAG_BITS, iv))
             doFinal(ct)
         }
-    } catch (e: AEADBadTagException) {
-        throw CustodyLostException(
-            Reason.ENCRYPTION_KEY_UNDECRYPTABLE,
-            "${f.name} does not open with its wrapping key",
-            e,
-        )
-    } catch (e: InvalidKeyException) {
-        // Includes KeyPermanentlyInvalidatedException.
-        throw CustodyLostException(Reason.ENCRYPTION_KEY_UNDECRYPTABLE, "the wrapping key of ${f.name} is unusable", e)
-    } catch (e: InvalidAlgorithmParameterException) {
-        throw CustodyLostException(Reason.ENCRYPTION_KEY_CORRUPT, "${f.name} carries an unusable IV", e)
     } catch (e: GeneralSecurityException) {
-        throw CustodyLostException(Reason.ENCRYPTION_KEY_UNAVAILABLE, "the keystore failed to open ${f.name}", e)
+        throw refusal(f, e)
     } catch (e: ProviderException) {
-        throw CustodyLostException(Reason.ENCRYPTION_KEY_UNAVAILABLE, "the keystore failed to open ${f.name}", e)
+        throw refusal(f, e)
     }
+
+    /**
+     * A wrapping-key lookup. The keystore reporting the key permanently invalidated is a loss
+     * ([Reason.ENCRYPTION_KEY_UNDECRYPTABLE]); any other failure of the keystore itself is retryable.
+     */
+    private inline fun <T> lookup(f: File, block: () -> T): T = try {
+        block()
+    } catch (e: GeneralSecurityException) {
+        throw refusal(f, e)
+    } catch (e: ProviderException) {
+        throw refusal(f, e)
+    } catch (e: IOException) {
+        throw CustodyLostException(Reason.ENCRYPTION_KEY_UNAVAILABLE, "the keystore could not be read", e)
+    }
+
+    /**
+     * Name a keystore failure on [f] ([classifyKeystoreFailure]): only a refusal known to be
+     * permanent is a loss. A transient error, a locked phone, or anything unrecognised is
+     * [Reason.ENCRYPTION_KEY_UNAVAILABLE].
+     */
+    private fun refusal(f: File, e: Exception): CustodyLostException =
+        when (classifyKeystoreFailure(e, wrapKeys.errors)) {
+            KeystoreVerdict.LOST -> CustodyLostException(
+                Reason.ENCRYPTION_KEY_UNDECRYPTABLE,
+                "the keystore refuses to open ${f.name} for good",
+                e,
+            )
+
+            KeystoreVerdict.CORRUPT -> CustodyLostException(
+                Reason.ENCRYPTION_KEY_CORRUPT,
+                "${f.name} carries an unusable IV",
+                e,
+            )
+
+            KeystoreVerdict.AUTHENTICATE, KeystoreVerdict.RETRY -> CustodyLostException(
+                Reason.ENCRYPTION_KEY_UNAVAILABLE,
+                "the keystore could not open ${f.name} right now",
+                e,
+            )
+        }
 
     /**
      * Delete [name]'s sealed file, then its wrapping key: the secret is gone for good. Throws
@@ -130,17 +163,6 @@ internal class SealedSecretStore(
         /** The sealed file: the profile's state dir; the signing-key alias is irrelevant to its path. */
         fun secretFile(filesDir: File, profile: CustodyProfile, name: String): File =
             DeviceStateFiles(filesDir, profile).secretFile(name)
-
-        /** A keystore lookup; any failure of the keystore itself is retryable, not a loss. */
-        private inline fun <T> keystore(block: () -> T): T = try {
-            block()
-        } catch (e: GeneralSecurityException) {
-            throw CustodyLostException(Reason.ENCRYPTION_KEY_UNAVAILABLE, "the keystore could not be read", e)
-        } catch (e: ProviderException) {
-            throw CustodyLostException(Reason.ENCRYPTION_KEY_UNAVAILABLE, "the keystore could not be read", e)
-        } catch (e: IOException) {
-            throw CustodyLostException(Reason.ENCRYPTION_KEY_UNAVAILABLE, "the keystore could not be read", e)
-        }
     }
 }
 
@@ -165,7 +187,17 @@ internal object SealedFrame {
         return out.toByteArray()
     }
 
-    /** The (iv, ct) pair, or null for any malformed frame, which [SealedSecretStore.unseal] refuses. */
+    /** The keystore's GCM IV, as every frame on a phone carries it. */
+    const val IV_BYTES = 12
+
+    /** The sealed X25519 private key: 32 bytes and a 16-byte tag, as every frame on a phone holds. */
+    const val SEALED_SECRET_BYTES = 48
+
+    /**
+     * The (iv, ct) pair, or null for any malformed frame, which [SealedSecretStore.unseal] refuses
+     * as corrupt: trailing bytes, or an IV or ciphertext of any other length than every frame this
+     * code and the apps' copies before it wrote.
+     */
     @Suppress("TooGenericExceptionCaught", "MagicNumber")
     fun decodeOrNull(bytes: ByteArray): Pair<ByteArray, ByteArray>? = try {
         var i = 0
@@ -177,7 +209,8 @@ internal object SealedFrame {
             i += n
             return slice
         }
-        take() to take()
+        val frame = take() to take()
+        frame.takeIf { i == bytes.size && it.first.size == IV_BYTES && it.second.size == SEALED_SECRET_BYTES }
     } catch (_: Exception) {
         null
     }

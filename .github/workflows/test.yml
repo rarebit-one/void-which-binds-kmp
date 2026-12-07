@@ -164,23 +164,31 @@ jobs:
           from pathlib import Path
           import xml.etree.ElementTree as ET
 
-          cls = "one.rarebit.voidwhichbinds.custody.android.InstalledSecretTest"
+          pkg = "one.rarebit.voidwhichbinds.custody.android."
           expected = {
-              "heyarrsInstalledSecretOpens", "mnemosynesInstalledSecretOpens", "aSecretSealedByTheLibraryOpensAgain",
-              "anInstalledDeviceOpensAndNothingIsReplaced", "aSealedSeedWithoutItsWrappingKeyIsCustodyLost",
+              pkg + "InstalledSecretTest": {
+                  "heyarrsInstalledSecretOpens", "mnemosynesInstalledSecretOpens", "aSecretSealedByTheLibraryOpensAgain",
+                  "anInstalledDeviceOpensAndNothingIsReplaced", "anInstalledAdmissionStillCounts",
+                  "aSealedSeedWithoutItsWrappingKeyIsCustodyLost",
+              },
+              pkg + "RootKeyStoreDeviceTest": {
+                  "anInstalledSeedIsPresentOpensAndIsNeverProvisionedOver",
+                  "aSeedWithoutItsWrappingKeyOrOfTheWrongShapeIsNamed", "deleteRemovesTheSeedThenItsWrappingKey",
+              },
           }
           passed = set()
           for report in Path("custody-android/build/outputs/androidTest-results/connected").rglob("TEST-*.xml"):
               for case in ET.parse(report).iter("testcase"):
-                  if case.get("classname") != cls:
+                  cls = case.get("classname")
+                  if cls not in expected:
                       continue
                   if any(case.find(t) is not None for t in ("skipped", "failure", "error")):
-                      raise SystemExit(f"on-device test did not pass: {case.get('name')}")
-                  passed.add(case.get("name"))
-          missing = expected - passed
+                      raise SystemExit(f"on-device test did not pass: {cls}.{case.get('name')}")
+                  passed.add((cls, case.get("name")))
+          missing = {(c, n) for c, names in expected.items() for n in names} - passed
           if missing:
               raise SystemExit(f"on-device tests not exercised: {sorted(missing)}")
-          print(f"verified {len(expected)} on-device custody tests")
+          print(f"verified {len(passed)} on-device custody tests")
           PY
 
   # The Secure-Enclave `actual` is Kotlin/Native; only a macOS runner has the

@@ -53,6 +53,9 @@ val keyring = DeviceKeyring(context, AndroidBiometricGate(activity), CustodyProf
 when (val link = PairDeepLink.route(CustodyProfile.HEYARR, intent.action, intent.dataString)) { … }
 ```
 
+The public API is listed in [`api/public-api.txt`](api/public-api.txt), which `PublicApiTest`
+checks, so a change to it shows up in review.
+
 ## Custody fails closed
 
 A device key is minted only on a **fresh install**, decided from what the filesystem says is
@@ -66,26 +69,30 @@ app's state is on the phone but a key cannot be used, every call that needs it t
 
 | `reason` | Retryable | What is on the phone |
 |---|---|---|
-| `SIGNING_KEY_UNAVAILABLE` | yes | The signing key could not be read right now (an I/O or keystore error, a stat that could not answer). |
+| `SIGNING_KEY_UNAVAILABLE` | yes | The signing key could not be read or used right now (an I/O or keystore error, a stat that could not answer, a keystore failure not known to be permanent, or no secure lock screen when the key is first made). |
 | `ENCRYPTION_KEY_UNAVAILABLE` | yes | The same for the X25519 key. |
-| `STATE_UNAVAILABLE` | yes | The admission, replica or recovery recipient could not be read right now. |
+| `STATE_UNAVAILABLE` | yes | The admission, replica or recovery recipient could not be read or checked right now, including on a platform that cannot verify Ed25519 at all. |
 | `SIGNING_KEY_MISSING` | no | An admission, but no sealed signing key. |
 | `SIGNING_WRAP_KEY_MISSING` | no | The sealed signing key, but not its keystore wrapping key (app data restored onto another phone, a wiped keystore). |
 | `SIGNING_KEY_CORRUPT` | no | A sealed signing key file that is not a sealed key. |
-| `SIGNING_KEY_UNDECRYPTABLE` | no | The keystore refuses to open the sealed signing key (its wrapping key was invalidated, for example when the lock screen was removed, or does not match). Raised when signing. |
+| `SIGNING_KEY_UNDECRYPTABLE` | no | The keystore refuses the sealed signing key for good: `KeyPermanentlyInvalidatedException` (for example the lock screen was removed), a keystore `ERROR_KEY_CORRUPTED`, or a failed GCM tag. Raised when signing. A plain "Keystore operation failed" is retryable, not this. |
 | `ENCRYPTION_KEY_MISSING` | no | The X25519 public key or an admission, but no sealed secret. |
 | `ENCRYPTION_WRAP_KEY_MISSING` | no | The sealed X25519 key, but not its wrapping key. |
 | `ENCRYPTION_KEY_CORRUPT` | no | A sealed X25519 key file that is not a frame. |
-| `ENCRYPTION_KEY_UNDECRYPTABLE` | no | The keystore refuses to open the sealed X25519 key (a tampered frame, a wrapping key that does not match or was invalidated). |
+| `ENCRYPTION_KEY_UNDECRYPTABLE` | no | The keystore refuses the sealed X25519 key for good: a failed GCM tag (a tampered frame, a wrapping key that does not match), a key reported permanently invalidated, or `ERROR_KEY_CORRUPTED`. |
 | `ENCRYPTION_KEY_MISMATCH` | no | A stored X25519 public key that is not the sealed private key's. |
 
 `peek()`, `info()`, `keyStore()`, `encryptionKey()`, `identity()` and its signer, `certToken()`,
 `userId()`, `knownOps()`, `saveOps()`, `saveAdmission()` and `recoveryRecipient()` can all throw
 it. Match on `reason` with an `else` branch, or on `retryable`: a later release may add a reason.
 
-- **Retryable:** nothing is known to be lost. Retry later (the app may say "can't reach this
-  phone's device key right now"). NEVER offer a reset for it: a reset would destroy a device that
-  may be healthy.
+- **Retryable:** nothing is known to be lost (an I/O error, a busy or failing secure element, a
+  locked phone, a keystore that answered "operation failed"). Retry later (the app may say "can't
+  reach this phone's device key right now"). Do not offer a reset for it: a reset would destroy a
+  device that may be healthy.
+  - **The bounded way out:** if the same retryable failure persists across at least 3 app starts
+    and for longer than 24 hours, the app may offer an advanced "reset this device" option, behind
+    an explicit confirmation that the device will have to pair in again. Never reset automatically.
 - **Not retryable:** tell the user this phone's device key is gone and offer to set the device up
   again. Only on their choice call **`DeviceKeyring.resetCustody()`**, the one call that deletes or
   replaces a key. It removes both sealed keys with their wrapping keys, then the admission, the

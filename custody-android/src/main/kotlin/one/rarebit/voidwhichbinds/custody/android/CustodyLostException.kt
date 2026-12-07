@@ -6,9 +6,12 @@ package one.rarebit.voidwhichbinds.custody.android
  * was changed.
  *
  * What the app does depends on [retryable] ([Reason.retryable]):
- *  - **retryable** (an I/O or keystore error, a file whose existence could not be checked): nothing
- *    is known to be lost. Retry later, and NEVER offer a reset for it: resetting would destroy a
- *    device that may be perfectly healthy.
+ *  - **retryable** (an I/O or keystore error, a busy secure element, a locked phone, a file whose
+ *    existence could not be checked): nothing is known to be lost. Retry later, and do not offer a
+ *    reset for it: resetting would destroy a device that may be perfectly healthy. Only when the
+ *    same retryable failure persists, across at least 3 app starts and for longer than 24 hours, may
+ *    the app offer an advanced "reset this device" option, behind an explicit confirmation that says
+ *    the device will have to pair in again. Never reset automatically.
  *  - **not retryable**: the key is gone or unusable for good (its wrapping key is missing, its file
  *    is corrupt, the keystore refuses to open it, or its public half is not its own). The way back
  *    is deliberate: tell the user, and on their choice call [DeviceKeyring.resetCustody], then pair

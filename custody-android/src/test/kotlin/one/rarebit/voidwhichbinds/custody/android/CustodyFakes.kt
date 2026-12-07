@@ -21,12 +21,31 @@ internal class FilesContext(private val dir: File) : ContextWrapper(null) {
     override fun getFilesDir(): File = dir
 }
 
+/**
+ * Stands in for `android.security.KeyStoreException`, which the JVM cannot build: the verdict its
+ * real accessors (`isTransientFailure`, `requiresUserAuthentication`, `ERROR_KEY_CORRUPTED`) give.
+ */
+internal class FakeKeyStoreError(val verdict: KeystoreVerdict) : Exception("keystore error ($verdict)")
+
+/** The real platform mapping, plus [FakeKeyStoreError] where Android has its KeyStoreException. */
+internal val FakePlatformErrors = PlatformKeystoreErrors { t ->
+    (t as? FakeKeyStoreError)?.verdict ?: PlatformKeystoreErrors.Android.verdict(t)
+}
+
 /** A phone's keystore of [SealedSecretStore] wrapping keys, as software AES keys. */
 internal class FakeWrapKeys : WrapKeys {
     val keys = ConcurrentHashMap<String, SecretKey>()
     val created = AtomicInteger()
 
-    override fun load(alias: String): SecretKey? = keys[alias]
+    /** What looking a key up throws, if anything (`KeyStore.getKey`). */
+    @Volatile var loadFailure: Exception? = null
+
+    override val errors: PlatformKeystoreErrors get() = FakePlatformErrors
+
+    override fun load(alias: String): SecretKey? {
+        loadFailure?.let { throw it }
+        return keys[alias]
+    }
 
     override fun create(alias: String): SecretKey {
         created.incrementAndGet()
@@ -127,6 +146,8 @@ internal class FakeSigningKeys(private val filesDir: File) : SigningKeys {
         keyFile(alias).delete()
         wrapKeys -= alias
     }
+
+    override val errors: PlatformKeystoreErrors get() = FakePlatformErrors
 
     override fun sign(ks: DeviceKeyStore, message: ByteArray): ByteArray {
         signFailure?.let { throw it }

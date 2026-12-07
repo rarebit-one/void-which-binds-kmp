@@ -33,6 +33,9 @@ internal interface SigningKeys {
     /** Sign with [ks]; the keystore's own exceptions propagate. */
     fun sign(ks: DeviceKeyStore, message: ByteArray): ByteArray
 
+    /** How this keystore's exceptions classify ([classifyKeystoreFailure]). */
+    val errors: PlatformKeystoreErrors get() = PlatformKeystoreErrors.Android
+
     object Android : SigningKeys {
         override fun custody(alias: String) = DeviceKeyStore.custody(alias)
         override fun open(alias: String) = DeviceKeyStore.open(alias)
@@ -53,6 +56,9 @@ internal interface WrapKeys {
     fun load(alias: String): SecretKey?
     fun create(alias: String): SecretKey
     fun delete(alias: String)
+
+    /** How this keystore's exceptions classify ([classifyKeystoreFailure]). */
+    val errors: PlatformKeystoreErrors get() = PlatformKeystoreErrors.Android
 
     object Android : WrapKeys {
         private const val KEYSTORE = "AndroidKeyStore"

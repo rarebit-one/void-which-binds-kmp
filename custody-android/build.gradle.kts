@@ -75,6 +75,10 @@ dependencies {
 
     // Unit tests are pure JVM (no Android runtime) and JUnit4, as both apps' are.
     testImplementation(libs.junit)
+    // PublicApiTest reads the compiled classes' Kotlin metadata to list the public API: neither the
+    // kotlinx binary-compatibility-validator nor Kotlin's built-in ABI validation sees this module's
+    // classes under AGP 9's built-in Kotlin.
+    testImplementation("org.jetbrains.kotlin:kotlin-metadata-jvm:${libs.versions.kotlin.get()}")
 
     // On-device: the real AndroidKeyStore opening a sealed secret an installed build wrote.
     androidTestImplementation(libs.androidx.test.runner)

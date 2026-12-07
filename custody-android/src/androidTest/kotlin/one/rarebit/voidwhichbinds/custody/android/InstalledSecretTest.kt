@@ -8,12 +8,12 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import one.rarebit.voidwhichbinds.DeviceIdentity
 import one.rarebit.voidwhichbinds.KeyRef
-import one.rarebit.voidwhichbinds.MembershipOp
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
@@ -136,34 +136,50 @@ class InstalledSecretTest {
         }
     }
 
+    /** An installed device's keys, as its build left them; returns (seed, sealed secret, enc). */
+    private fun plantInstalledKeys(p: CustodyProfile): Triple<ByteArray, ByteArray, DeviceIdentity.EncryptionKey> {
+        val devicePub = KeyRef.parse(INSTALLED_DEVICE).bytes
+        val seed = len(32) + devicePub + frame(aesKey("void-which-binds.wrap.${p.deviceAlias}"), ByteArray(32))
+        seedFile(p).apply { parentFile!!.mkdirs() }.writeBytes(seed)
+        val enc = DeviceIdentity.encryptionKeyOf(INSTALLED_ENC_PRIVATE)
+        val sealed = sealAsInstalledBuild(p.stateDir, "${p.secretWrapPrefix}enc", enc.privateKey)
+        File(File(context.filesDir, p.stateDir), "enc.${p.deviceAlias}.pub").writeBytes(enc.publicKey)
+        return Triple(seed, sealed, enc)
+    }
+
     @Test
     fun anInstalledDeviceOpensAndNothingIsReplaced() {
         for (p in profiles) {
-            val devicePub = KeyRef.parse(INSTALLED_DEVICE).bytes
-            val seed = len(32) + devicePub + frame(aesKey("void-which-binds.wrap.${p.deviceAlias}"), ByteArray(32))
-            seedFile(p).apply { parentFile!!.mkdirs() }.writeBytes(seed)
-            val enc = DeviceIdentity.encryptionKeyOf(INSTALLED_ENC_PRIVATE)
-            val sealed = sealAsInstalledBuild(p.stateDir, "${p.secretWrapPrefix}enc", enc.privateKey)
-            File(File(context.filesDir, p.stateDir), "enc.${p.deviceAlias}.pub").writeBytes(enc.publicKey)
-            File(File(context.filesDir, p.stateDir), "cert.${p.deviceAlias}.token").writeText("$INSTALLED_CERT\n")
-
+            val (seed, sealed, enc) = plantInstalledKeys(p)
             val info = checkNotNull(DeviceKeyring(context, BiometricGate.None, p).peek())
-            assertEquals(KeyRef.ed25519(devicePub).render(), info.deviceKey)
+            assertEquals(INSTALLED_DEVICE, info.deviceKey)
             assertEquals(KeyRef.x25519(enc.publicKey).render(), info.deviceEncKey)
-            if (platformVerifiesEd25519()) {
-                assertEquals("the installed admission still counts", INSTALLED_CERT, info.certToken)
-                assertEquals(INSTALLED_USER, info.userId)
-            } else {
-                // This image cannot verify software Ed25519 at all, so no admission can be checked
-                // (nor could one have been saved here): it reads as not enrolled, and stays on disk.
-                assertNull(info.certToken)
-            }
-            assertEquals(
-                INSTALLED_CERT,
-                File(File(context.filesDir, p.stateDir), "cert.${p.deviceAlias}.token").readText().trim(),
-            )
             assertArrayEquals("the sealed seed is untouched", seed, seedFile(p).readBytes())
             assertArrayEquals("the sealed secret is untouched", sealed, secretFile(p).readBytes())
+        }
+    }
+
+    /**
+     * An installed admission still counts, verified through the same Ed25519 path production uses
+     * (the root library's, over the platform's providers). If this Android runtime cannot verify
+     * Ed25519 at all, this FAILS rather than skips: such a phone could neither save an admission
+     * nor sign a possession proof.
+     */
+    @Test
+    fun anInstalledAdmissionStillCounts() {
+        assertTrue(
+            "this Android runtime cannot verify software Ed25519 (KeyFactory \"Ed25519\" resolves to " +
+                "${runCatching {
+                    java.security.KeyFactory.getInstance("Ed25519").provider.name
+                }.getOrElse { "nothing" }})",
+            Ed25519Check.platformVerifies(),
+        )
+        for (p in profiles) {
+            plantInstalledKeys(p)
+            File(File(context.filesDir, p.stateDir), "cert.${p.deviceAlias}.token").writeText("$INSTALLED_CERT\n")
+            val info = checkNotNull(DeviceKeyring(context, BiometricGate.None, p).peek())
+            assertEquals(INSTALLED_CERT, info.certToken)
+            assertEquals(INSTALLED_USER, info.userId)
         }
     }
 
@@ -189,26 +205,12 @@ class InstalledSecretTest {
         }
     }
 
-    /**
-     * Whether this Android build can verify a software Ed25519 signature. Some emulator images
-     * cannot: their `KeyFactory("Ed25519")` resolves to the AndroidKeyStore, which takes only
-     * keystore keys.
-     */
-    private fun platformVerifiesEd25519() = runCatching { MembershipOp.verify(INSTALLED_CERT) }.isSuccess
-
     private companion object {
-        // An enrolled device's admission, minted on the JVM with these keys and pasted here: some
-        // emulator images cannot sign software Ed25519 (see platformVerifiesEd25519).
+        // An enrolled device's admission, minted on the JVM with these keys and pasted here (it is
+        // also Ed25519Check's vector): signing needs no device, verifying is what a phone does.
         const val INSTALLED_DEVICE = "ed25519:b9b736266435171bc0b36b28cbd6ceec1627251dfce0971476129cb2865aa4ba"
         const val INSTALLED_USER = "ed25519:b5251f7b7c2c98bbaaa624784aca57531345cb470b3180523113fc3519abadd8"
         val INSTALLED_ENC_PRIVATE = ByteArray(32) { (0x21 + it).toByte() }
-        const val INSTALLED_CERT =
-            "eyJ2IjozLCJ0eXAiOiJ2b2lkLXdoaWNoLWJpbmRzLm9wIiwidXNyIjoiZWQyNTUxOTpiNTI1MWY3YjdjMmM5OGJiYWFhNjI0" +
-                "Nzg0YWNhNTc1MzEzNDVjYjQ3MGIzMTgwNTIzMTEzZmMzNTE5YWJhZGQ4Iiwib3AiOiJhZGQiLCJkZXYiOiJlZDI1NTE5OmI5" +
-                "YjczNjI2NjQzNTE3MWJjMGIzNmIyOGNiZDZjZWVjMTYyNzI1MWRmY2UwOTcxNDc2MTI5Y2IyODY1YWE0YmEiLCJkZW5jIjoi" +
-                "eDI1NTE5OjU4NjlhZmY0NTA1NDk3MzJjYmFhZWQ1ZTVkZjliMzBhNmRhMzFjYjBlNTc0MmJhZDVhZDRhMWE3NjhmMWE2N2Ii" +
-                "LCJieSI6ImVkMjU1MTk6YjUyNTFmN2I3YzJjOThiYmFhYTYyNDc4NGFjYTU3NTMxMzQ1Y2I0NzBiMzE4MDUyMzExM2ZjMzUx" +
-                "OWFiYWRkOCIsInByZXYiOltdLCJpYXQiOjE4MDAwMDAwMDAsImV4cCI6MTgwNzc3NjAwMH0.h7UC-x_7g93FYyT3VwgX9pkM" +
-                "evCE-PLTG0c48DfZ9umt3lW-JpezjLTy4J1GNWyTXV6LwUp5bSzOqOF7NeeUDw"
+        const val INSTALLED_CERT = Ed25519Check.VECTOR
     }
 }

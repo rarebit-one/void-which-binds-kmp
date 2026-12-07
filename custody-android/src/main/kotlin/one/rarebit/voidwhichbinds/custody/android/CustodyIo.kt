@@ -82,7 +82,9 @@ internal class ProfileCustody private constructor(val lock: Any) {
 
         fun of(filesDir: File, profile: CustodyProfile): ProfileCustody {
             val lock = locks.computeIfAbsent(filesDir.absolutePath) { Any() }
-            return byDir.computeIfAbsent(File(filesDir, profile.stateDir).absolutePath) { ProfileCustody(lock) }
+            // Keyed by state dir AND signing alias, so two profiles sharing a dir never share keys.
+            val key = File(filesDir, profile.stateDir).absolutePath + "\u0000" + profile.deviceAlias
+            return byDir.computeIfAbsent(key) { ProfileCustody(lock) }
         }
     }
 }

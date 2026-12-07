@@ -1,5 +1,7 @@
 package one.rarebit.voidwhichbinds.custody.android
 
+import android.security.keystore.KeyPermanentlyInvalidatedException
+import android.security.keystore.UserNotAuthenticatedException
 import one.rarebit.voidwhichbinds.AuthenticationRequiredException
 import one.rarebit.voidwhichbinds.DeviceIdentity
 import one.rarebit.voidwhichbinds.DeviceKeyStoreException
@@ -19,7 +21,9 @@ import org.junit.runners.Parameterized
 import java.io.File
 import java.io.IOException
 import java.nio.file.FileAlreadyExistsException
+import java.security.InvalidAlgorithmParameterException
 import java.security.InvalidKeyException
+import java.security.ProviderException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -118,28 +122,62 @@ class CustodyStatesTest(private val profile: CustodyProfile) {
     }
 
     @Test
-    fun everySigningRefusalIsNamed() = withFilesDir { dir ->
+    fun everySigningFailureIsNamedAndOnlyPermanentOnesAreLost() = withFilesDir { dir ->
         val phone = Phone(dir)
         phone.install()
         val identity = phone.keyring().identity()
         val message = byteArrayOf(1)
-
-        phone.signing.signFailure = AEADBadTagException("tag")
-        assertEquals(Reason.SIGNING_KEY_UNDECRYPTABLE, lost { identity.sign(message) }.reason)
-        phone.signing.signFailure = InvalidKeyException("invalidated")
-        assertEquals(Reason.SIGNING_KEY_UNDECRYPTABLE, lost { identity.sign(message) }.reason)
-        phone.signing.signFailure = IOException("EIO")
-        lost { identity.sign(message) }.let {
-            assertEquals(Reason.SIGNING_KEY_UNAVAILABLE, it.reason)
-            assertTrue(it.retryable)
+        fun failing(e: Exception): CustodyLostException {
+            phone.signing.signFailure = e
+            return lost { identity.sign(message) }
         }
-        // The wrapping key went while the identity was held: custody says why.
-        phone.signing.signFailure = DeviceKeyStoreException("wrapping key missing")
+
+        // What AOSP keystore2 throws for most errors: a plain InvalidKeyException, its cause the
+        // platform's KeyStoreException.
+        fun keystore(verdict: KeystoreVerdict) =
+            InvalidKeyException("Keystore operation failed", FakeKeyStoreError(verdict))
+
+        // Lost, for good.
+        for (e in listOf(
+            AEADBadTagException("tag"),
+            KeyPermanentlyInvalidatedException("lock screen removed"),
+            keystore(KeystoreVerdict.LOST), // ERROR_KEY_CORRUPTED
+        )) {
+            failing(e).let {
+                assertEquals("$e", Reason.SIGNING_KEY_UNDECRYPTABLE, it.reason)
+                assertFalse(it.retryable)
+            }
+        }
+        assertEquals(Reason.SIGNING_KEY_CORRUPT, failing(InvalidAlgorithmParameterException("iv")).reason)
+
+        // Retryable: a busy or failing secure element, an unrecognised InvalidKeyException, a
+        // software-signing failure, an I/O error. None of them is a loss.
+        for (e in listOf(
+            keystore(KeystoreVerdict.RETRY), // isTransientFailure / isSystemError
+            InvalidKeyException("Keystore operation failed"),
+            DeviceKeyStoreException("software Ed25519 signing failed", InvalidKeyException("provider")),
+            ProviderException("binder died"),
+            IOException("EIO"),
+        )) {
+            failing(e).let {
+                assertEquals("$e", Reason.SIGNING_KEY_UNAVAILABLE, it.reason)
+                assertTrue("$e is retryable", it.retryable)
+            }
+        }
+
+        // Wanting authentication, or a locked phone, goes to the gate; never a loss.
+        for (e in listOf(
+            AuthenticationRequiredException("authenticate"),
+            UserNotAuthenticatedException("locked"),
+            keystore(KeystoreVerdict.AUTHENTICATE), // requiresUserAuthentication
+        )) {
+            phone.signing.signFailure = e
+            assertThrows("$e", AuthenticationRequiredException::class.java) { identity.sign(message) }
+        }
+
+        // The wrapping key went while the identity was held: custody says why, whatever was thrown.
         phone.signing.wrapKeys.clear()
-        assertEquals(Reason.SIGNING_WRAP_KEY_MISSING, lost { identity.sign(message) }.reason)
-        // Wanting authentication is the gate's business, not a loss.
-        phone.signing.signFailure = AuthenticationRequiredException("authenticate")
-        assertThrows(AuthenticationRequiredException::class.java) { identity.sign(message) }
+        assertEquals(Reason.SIGNING_WRAP_KEY_MISSING, failing(keystore(KeystoreVerdict.RETRY)).reason)
         Unit
     }
 
