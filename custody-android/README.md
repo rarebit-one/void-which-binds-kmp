@@ -122,8 +122,30 @@ load; and every file is written atomically (a synced temp file renamed into plac
 
 The keystore keys never leave the phone, so restoring `<stateDir>/` or `void-which-binds/` onto
 another phone can only surface as `SIGNING_WRAP_KEY_MISSING` / `ENCRYPTION_WRAP_KEY_MISSING`. An app
-MUST exclude both from cloud backup and device-to-device transfer: `dataExtractionRules`
-(Android 12+) and `fullBackupContent` (Android 11 and below), or `android:allowBackup="false"`.
+MUST exclude both from cloud backup and device-to-device transfer, with explicit rules:
+
+- **Android 12+:** `android:dataExtractionRules`, excluding both under `<cloud-backup>` **and**
+  `<device-transfer>`.
+- **Android 11 and below:** `android:fullBackupContent`, with the same excludes.
+
+`android:allowBackup="false"` is not enough on its own. From Android 12 it no longer stops
+device-to-device transfer reliably (on some devices the transfer still copies app data), so an app
+that sets it still needs the `<device-transfer>` excludes. Exclude any file the app keeps about
+custody too (a failure log, say), for the same reason:
+
+```xml
+<!-- res/xml/data_extraction_rules.xml; "example-device.vwb" stands for the CustodyProfile's stateDir -->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="file" path="example-device.vwb" />
+        <exclude domain="file" path="void-which-binds" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="file" path="example-device.vwb" />
+        <exclude domain="file" path="void-which-binds" />
+    </device-transfer>
+</data-extraction-rules>
+```
 
 ### Threat notes
 
