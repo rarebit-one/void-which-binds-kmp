@@ -10,9 +10,8 @@ It is the device custody that heyarr's and Mnemosyne's Android apps each carried
 | Class | What it is |
 |-------|------------|
 | `CustodyProfile` | The four device-local names that make an app's enrolment this phone's. Named, explicit: `CustodyProfile.HEYARR`, `CustodyProfile.MNEMOSYNE`. |
-| `DeviceKeyring` | The device's Ed25519 signing key (the client's hardware `DeviceKeyStore`), the sealed X25519 key, and the admission + membership replica on disk. |
-| `SealedSecretStore` | AES-GCM at-rest sealing of the X25519 private key in the AndroidKeyStore (StrongBox, else TEE). |
-| `DeviceStateFiles` | The gen2 on-disk layout under `filesDir` (pure `java.io`). |
+| `DeviceKeyring` | The device's Ed25519 signing key (the client's hardware `DeviceKeyStore`), the X25519 key sealed at rest (AES-GCM in the AndroidKeyStore, StrongBox else TEE), and the admission + membership replica on disk. The only way into custody state. |
+| `CustodyLostException` | What every keyring call that needs a key throws when it cannot be used: a `reason`, and whether to retry or offer a reset. |
 | `BiometricGate` / `AndroidBiometricGate` | The user-presence prompt the keystore asks for. |
 | `SpaceCrypto` / `DeviceEncKey` / `KeyringDeviceEncKey` | The space-key crypto seam over the client's `VoidbindEncryption`. |
 | `PairDeepLink` / `PairInvite` / `CruciformPairCallback` | The Cruciform same-phone pairing URIs: `<scheme>://pair…` in, `cruciform://pair-joined` out. |
@@ -56,42 +55,58 @@ when (val link = PairDeepLink.route(CustodyProfile.HEYARR, intent.action, intent
 
 ## Custody fails closed
 
-A device key is minted only on a **fresh install**: the signing key when there is no sealed seed and
-no admission, the X25519 key when there is no sealed secret, no stored public key and no
-admission. When an app's state is on the phone but a key cannot be recovered, every call that
-needs it throws `CustodyLostException` with a `reason`, and nothing on disk or in the keystore
-changes:
+A device key is minted only on a **fresh install**, decided from what the filesystem says is
+absent (a stat that fails is never "absent"): the signing key when there is no sealed seed and no
+admission, the X25519 key when there is no sealed secret, no stored public key and no admission
+(and the signing key is not itself lost). A first provisioning never replaces a file. When an
+app's state is on the phone but a key cannot be used, every call that needs it throws
+`CustodyLostException`, and nothing on disk or in the keystore changes.
 
-| `reason` | What is on the phone |
-|---|---|
-| `SIGNING_KEY_MISSING` | An admission, but no sealed signing key. |
-| `SIGNING_WRAP_KEY_MISSING` | The sealed signing key, but not its keystore wrapping key (app data restored onto another phone, a wiped keystore). |
-| `SIGNING_KEY_UNREADABLE` | A sealed signing key that cannot be read or parsed. |
-| `SECRET_MISSING` | The X25519 public key or an admission, but no sealed secret. |
-| `SECRET_WRAP_KEY_MISSING` | The sealed secret, but not its wrapping key. |
-| `SECRET_UNREADABLE` | A sealed secret that cannot be read (an I/O error) or is not a frame. |
-| `ENCRYPTION_KEY_MISMATCH` | A stored X25519 public key that is not the sealed private key's. |
+**Retry or reset:** `e.retryable` (the same as `e.reason.retryable`) says which.
 
-`peek()`, `info()`, `keyStore()`, `encryptionKey()`, `identity()`, `certToken()`, `userId()`,
-`knownOps()` and `saveOps()` can all throw it. An I/O error can be transient, so the app may
-retry; otherwise it should tell the user this phone's device key is gone and offer to set the
-device up again. Only then does it call **`DeviceKeyring.resetCustody()`**, the one call that
-deletes or replaces a key: it removes the admission, the replica, the recovery recipient and both
-sealed keys with their wrapping keys, and the next `info()` provisions a new device to pair in.
-The identity keeps listing the old device until a member removes it.
+| `reason` | Retryable | What is on the phone |
+|---|---|---|
+| `SIGNING_KEY_UNAVAILABLE` | yes | The signing key could not be read right now (an I/O or keystore error, a stat that could not answer). |
+| `ENCRYPTION_KEY_UNAVAILABLE` | yes | The same for the X25519 key. |
+| `STATE_UNAVAILABLE` | yes | The admission, replica or recovery recipient could not be read right now. |
+| `SIGNING_KEY_MISSING` | no | An admission, but no sealed signing key. |
+| `SIGNING_WRAP_KEY_MISSING` | no | The sealed signing key, but not its keystore wrapping key (app data restored onto another phone, a wiped keystore). |
+| `SIGNING_KEY_CORRUPT` | no | A sealed signing key file that is not a sealed key. |
+| `SIGNING_KEY_UNDECRYPTABLE` | no | The keystore refuses to open the sealed signing key (its wrapping key was invalidated, for example when the lock screen was removed, or does not match). Raised when signing. |
+| `ENCRYPTION_KEY_MISSING` | no | The X25519 public key or an admission, but no sealed secret. |
+| `ENCRYPTION_WRAP_KEY_MISSING` | no | The sealed X25519 key, but not its wrapping key. |
+| `ENCRYPTION_KEY_CORRUPT` | no | A sealed X25519 key file that is not a frame. |
+| `ENCRYPTION_KEY_UNDECRYPTABLE` | no | The keystore refuses to open the sealed X25519 key (a tampered frame, a wrapping key that does not match or was invalidated). |
+| `ENCRYPTION_KEY_MISMATCH` | no | A stored X25519 public key that is not the sealed private key's. |
 
-A stored admission counts (`certToken()`, `DeviceKeyInfo.isEnrolled`) only while it verifies as an
-add of this device's current signing and encryption keys. A truncated file, or an op for other
-keys, reads as not enrolled and is left on disk.
+`peek()`, `info()`, `keyStore()`, `encryptionKey()`, `identity()` and its signer, `certToken()`,
+`userId()`, `knownOps()`, `saveOps()`, `saveAdmission()` and `recoveryRecipient()` can all throw
+it. Match on `reason` with an `else` branch, or on `retryable`: a later release may add a reason.
 
-Key creation and every state write hold one lock per profile within the process, the stored X25519
-public key is checked against the private key on load, and every file is written atomically (a
-synced temp file renamed into place).
+- **Retryable:** nothing is known to be lost. Retry later (the app may say "can't reach this
+  phone's device key right now"). NEVER offer a reset for it: a reset would destroy a device that
+  may be healthy.
+- **Not retryable:** tell the user this phone's device key is gone and offer to set the device up
+  again. Only on their choice call **`DeviceKeyring.resetCustody()`**, the one call that deletes or
+  replaces a key. It removes both sealed keys with their wrapping keys, then the admission, the
+  replica and the recovery recipient, and the next `info()` provisions a new device to pair in.
+  It throws `IOException` if something could not be removed: the admission goes last, so the phone
+  still reads as lost, and calling it again finishes the job. Rebuild anything built from the old
+  keys (a `KeyringDeviceEncKey`, a `DeviceIdentity`). The identity keeps listing the old device
+  until a member removes it.
+
+A stored admission counts (`certToken()`, `knownOps()`, `DeviceKeyInfo.isEnrolled`) only while it
+verifies as an add of this device's current signing and encryption keys. A truncated file, or an op
+for other keys, reads as not enrolled and is left on disk.
+
+Key creation and every state write hold one lock per `filesDir` within the process, never while a
+biometric prompt is showing; the stored X25519 public key is checked against the private key on
+load; and every file is written atomically (a synced temp file renamed into place).
 
 ### Keep custody out of backups
 
 The keystore keys never leave the phone, so restoring `<stateDir>/` or `void-which-binds/` onto
-another phone can only surface as `SIGNING_WRAP_KEY_MISSING` / `SECRET_WRAP_KEY_MISSING`. An app
+another phone can only surface as `SIGNING_WRAP_KEY_MISSING` / `ENCRYPTION_WRAP_KEY_MISSING`. An app
 MUST exclude both from cloud backup and device-to-device transfer: `dataExtractionRules`
 (Android 12+) and `fullBackupContent` (Android 11 and below), or `android:allowBackup="false"`.
 

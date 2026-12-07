@@ -2,8 +2,12 @@ package one.rarebit.voidwhichbinds.custody.android
 
 import android.content.Context
 import android.content.ContextWrapper
+import one.rarebit.voidwhichbinds.AuthenticationRequiredException
 import one.rarebit.voidwhichbinds.DeviceKeyStore
+import one.rarebit.voidwhichbinds.DeviceKeyStoreException
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.security.SecureRandom
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
@@ -37,6 +41,11 @@ internal class FakeWrapKeys : WrapKeys {
         keys.remove(alias)
     }
 
+    /** A different key of this phone's under [alias]: what a mismatched restore leaves. */
+    fun replace(alias: String) {
+        keys[alias] = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
+    }
+
     /** Seal [secret] the way [SealedSecretStore] does, under [alias]'s key (created if absent). */
     fun sealFrame(alias: String, secret: ByteArray): ByteArray {
         val key = keys.getOrPut(alias) { KeyGenerator.getInstance("AES").apply { init(256) }.generateKey() }
@@ -49,11 +58,24 @@ internal class FakeWrapKeys : WrapKeys {
 /**
  * The root library's sealed signing keys, as the files `void-which-binds/<alias>.key` in the root
  * library's frame (`len ‖ pub ‖ len ‖ iv ‖ len ‖ ct`) plus a set of keystore aliases that hold a
- * wrapping key. [custody] reads them exactly as `DeviceKeyStore.custody` does.
+ * wrapping key. [custody] reads them in `DeviceKeyStore.custody`'s order: a stat it cannot answer,
+ * or [unavailable], is UNAVAILABLE, never NONE.
  */
 internal class FakeSigningKeys(private val filesDir: File) : SigningKeys {
     val wrapKeys: MutableSet<String> = ConcurrentHashMap.newKeySet()
     val created = AtomicInteger()
+
+    /** The keystore (or the disk) failing right now: custody reads UNAVAILABLE. */
+    @Volatile var unavailable = false
+
+    /** Until authenticated, provisioning needs a fresh user authentication, as the real seal does. */
+    @Volatile var needsAuthentication = false
+
+    /** What [sign] throws, if anything. */
+    @Volatile var signFailure: Exception? = null
+
+    /** How many [delete] calls fail before one succeeds. */
+    val deleteFailures = AtomicInteger()
 
     fun keyFile(alias: String) = File(File(filesDir, DeviceStateFiles.LIBRARY_KEY_DIR), "$alias.key")
 
@@ -63,11 +85,20 @@ internal class FakeSigningKeys(private val filesDir: File) : SigningKeys {
         if (withWrapKey) wrapKeys += alias else wrapKeys -= alias
     }
 
-    override fun custody(alias: String): DeviceKeyStore.Custody = when {
-        !keyFile(alias).exists() -> DeviceKeyStore.Custody.NONE
-        runCatching { frames(keyFile(alias).readBytes(), 3) }.isFailure -> DeviceKeyStore.Custody.UNREADABLE
-        alias !in wrapKeys -> DeviceKeyStore.Custody.WRAP_KEY_MISSING
-        else -> DeviceKeyStore.Custody.PRESENT
+    override fun custody(alias: String): DeviceKeyStore.Custody {
+        val path = keyFile(alias).toPath()
+        return when {
+            unavailable -> DeviceKeyStore.Custody.UNAVAILABLE
+
+            Files.notExists(path, LinkOption.NOFOLLOW_LINKS) -> DeviceKeyStore.Custody.NONE
+
+            runCatching { frames(Files.readAllBytes(path), 3) }.isFailure ->
+                if (Files.isReadable(path)) DeviceKeyStore.Custody.CORRUPT else DeviceKeyStore.Custody.UNAVAILABLE
+
+            alias !in wrapKeys -> DeviceKeyStore.Custody.WRAP_KEY_MISSING
+
+            else -> DeviceKeyStore.Custody.PRESENT
+        }
     }
 
     override fun open(alias: String): DeviceKeyStore {
@@ -75,7 +106,15 @@ internal class FakeSigningKeys(private val filesDir: File) : SigningKeys {
         return deviceKeyStoreOf(alias, frames(keyFile(alias).readBytes(), 3)[0])
     }
 
+    /** As `DeviceKeyStore.provision`: refuses unless custody is NONE. */
     override fun create(alias: String, userAuthValiditySeconds: Int): DeviceKeyStore {
+        val state = custody(alias)
+        if (state !=
+            DeviceKeyStore.Custody.NONE
+        ) {
+            throw DeviceKeyStoreException("refusing to provision over '$alias': $state")
+        }
+        if (needsAuthentication) throw AuthenticationRequiredException("authenticate first")
         created.incrementAndGet()
         Thread.sleep(RACE_WINDOW_MS)
         val pub = ByteArray(32).also { SecureRandom().nextBytes(it) }
@@ -84,8 +123,14 @@ internal class FakeSigningKeys(private val filesDir: File) : SigningKeys {
     }
 
     override fun delete(alias: String) {
-        wrapKeys -= alias
+        if (deleteFailures.getAndUpdate { maxOf(0, it - 1) } > 0) throw DeviceKeyStoreException("delete failed")
         keyFile(alias).delete()
+        wrapKeys -= alias
+    }
+
+    override fun sign(ks: DeviceKeyStore, message: ByteArray): ByteArray {
+        signFailure?.let { throw it }
+        return ByteArray(64)
     }
 
     override fun tier(ks: DeviceKeyStore) = KeyTier.TEE

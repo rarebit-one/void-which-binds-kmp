@@ -19,19 +19,27 @@ internal interface SigningKeys {
     /** The existing key; only called when [custody] is PRESENT. */
     fun open(alias: String): DeviceKeyStore
 
-    /** Provision a new key; only called on a fresh install. May need user authentication. */
+    /**
+     * Provision a new key, refusing (DeviceKeyStoreException) if a seed exists or its absence
+     * cannot be confirmed. Only called on a fresh install. May need user authentication.
+     */
     fun create(alias: String, userAuthValiditySeconds: Int): DeviceKeyStore
 
+    /** Delete the sealed seed, then its wrapping key. */
     fun delete(alias: String)
 
     fun tier(ks: DeviceKeyStore): KeyTier
+
+    /** Sign with [ks]; the keystore's own exceptions propagate. */
+    fun sign(ks: DeviceKeyStore, message: ByteArray): ByteArray
 
     object Android : SigningKeys {
         override fun custody(alias: String) = DeviceKeyStore.custody(alias)
         override fun open(alias: String) = DeviceKeyStore.open(alias)
         override fun create(alias: String, userAuthValiditySeconds: Int) =
-            DeviceKeyStore.getOrCreate(alias, userAuthValiditySeconds = userAuthValiditySeconds)
+            DeviceKeyStore.provision(alias, userAuthValiditySeconds = userAuthValiditySeconds)
         override fun delete(alias: String) = DeviceKeyStore.delete(alias)
+        override fun sign(ks: DeviceKeyStore, message: ByteArray): ByteArray = ks.sign(message)
         override fun tier(ks: DeviceKeyStore) = when (ks.securityLevel()) {
             DeviceKeyStore.SecurityLevel.STRONGBOX -> KeyTier.STRONGBOX
             DeviceKeyStore.SecurityLevel.TEE -> KeyTier.TEE
@@ -77,7 +85,8 @@ internal interface WrapKeys {
         }
 
         override fun delete(alias: String) {
-            KeyStore.getInstance(KEYSTORE).apply { load(null) }.deleteEntry(alias)
+            val ks = KeyStore.getInstance(KEYSTORE).apply { load(null) }
+            if (ks.containsAlias(alias)) ks.deleteEntry(alias)
         }
     }
 }

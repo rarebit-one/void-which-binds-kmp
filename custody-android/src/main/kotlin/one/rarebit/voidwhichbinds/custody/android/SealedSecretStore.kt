@@ -1,17 +1,25 @@
 package one.rarebit.voidwhichbinds.custody.android
 
 import android.content.Context
+import one.rarebit.voidwhichbinds.custody.android.CustodyLostException.Reason
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
+import java.nio.file.FileAlreadyExistsException
+import java.nio.file.Files
+import java.security.GeneralSecurityException
+import java.security.InvalidAlgorithmParameterException
+import java.security.InvalidKeyException
+import java.security.ProviderException
+import javax.crypto.AEADBadTagException
 import javax.crypto.Cipher
 import javax.crypto.spec.GCMParameterSpec
 
 /**
- * Seals app-owned secrets at rest with a non-extractable AES-256-GCM key held in the
- * AndroidKeyStore (StrongBox where the device has one, TEE otherwise) — the same mechanism the
- * root library's `DeviceKeyStore` uses for the Ed25519 seed (ADR-0001), applied here to the device
- * **X25519 encryption private key**, which no secure element can hold as an agreement key.
+ * Seals the device **X25519 encryption private key** at rest with a non-extractable AES-256-GCM key
+ * held in the AndroidKeyStore (StrongBox where the device has one, TEE otherwise) — the same
+ * mechanism the root library's `DeviceKeyStore` uses for the Ed25519 seed (ADR-0001), for the one
+ * key no secure element can hold as an agreement key.
  *
  * Deliberately **not** user-authentication-gated: this is at-rest protection against someone with
  * the flash but not the secure element. Any code running in the app's process can unseal while the
@@ -20,77 +28,99 @@ import javax.crypto.spec.GCMParameterSpec
  *
  * The wrapping key's alias is `<profile.secretWrapPrefix><name>` and the sealed file
  * `<profile.stateDir>/secret.<name>`, framed by [SealedFrame]: exactly what each app's own copy of
- * this class wrote, so a secret sealed by an installed build opens after the update. Writes are
- * atomic ([writeAtomically]) and serialised per profile with [DeviceKeyring]'s.
+ * this class wrote, so a secret sealed by an installed build opens after the update.
+ *
+ * Internal: only [DeviceKeyring] seals or deletes, under its lock and its fresh-install rule.
  */
-class SealedSecretStore internal constructor(
+internal class SealedSecretStore(
     context: Context,
     private val profile: CustodyProfile,
     private val wrapKeys: WrapKeys,
 ) {
-    constructor(context: Context, profile: CustodyProfile) : this(context, profile, WrapKeys.Android)
-
     private val filesDir = context.filesDir
     private val custody = ProfileCustody.of(filesDir, profile)
 
-    fun exists(name: String): Boolean = file(name).exists()
-
     /**
-     * Seal [secret] as [name], atomically replacing anything sealed under that name. Replacing a
-     * sealed secret destroys it, so only seal a name that holds nothing yet ([DeviceKeyring] seals
-     * the X25519 key only on a fresh install).
+     * Seal [secret] as [name], which must hold nothing yet: throws [FileAlreadyExistsException]
+     * and writes nothing when a sealed file is there or its absence cannot be confirmed. An
+     * existing wrapping key with no file protects nothing, so it is reused.
      */
-    fun seal(name: String, secret: ByteArray) = custody.locked {
-        val key = wrapKeys.load(wrapAlias(profile, name)) ?: wrapKeys.create(wrapAlias(profile, name))
+    fun sealNew(name: String, secret: ByteArray) = custody.locked {
+        val key = keystore { wrapKeys.load(wrapAlias(profile, name)) } ?: wrapKeys.create(wrapAlias(profile, name))
         val cipher = Cipher.getInstance(TRANSFORMATION).apply { init(Cipher.ENCRYPT_MODE, key) }
         val ct = cipher.doFinal(secret)
-        writeAtomically(file(name), SealedFrame.encode(cipher.iv, ct))
+        writeAtomically(file(name), SealedFrame.encode(cipher.iv, ct), replace = false)
     }
 
     /**
-     * The secret sealed as [name], or null when nothing was ever sealed under it (no file).
-     *
-     * Throws [CustodyLostException] when the file is there but cannot be opened: its wrapping key
-     * is gone ([CustodyLostException.Reason.SECRET_WRAP_KEY_MISSING]), or it cannot be read or is
-     * not a frame ([CustodyLostException.Reason.SECRET_UNREADABLE]). A keystore refusal to decrypt
-     * (a tampered frame, an invalidated key) propagates as the keystore threw it. Nothing is changed
-     * on any of these paths.
+     * The secret sealed as [name], or null when nothing was ever sealed under it (the filesystem
+     * says there is no file). Otherwise it opens or throws [CustodyLostException], changing nothing:
+     *  - [Reason.ENCRYPTION_KEY_UNAVAILABLE] (retryable): the file's existence or bytes could not
+     *    be read, or the keystore failed for a reason that is not a refusal;
+     *  - [Reason.ENCRYPTION_KEY_CORRUPT]: the bytes are not a frame;
+     *  - [Reason.ENCRYPTION_WRAP_KEY_MISSING]: the wrapping key is not in the keystore;
+     *  - [Reason.ENCRYPTION_KEY_UNDECRYPTABLE]: the keystore refuses this frame with this key (a
+     *    failed tag, an invalidated or mismatched key).
      */
-    @Suppress("ThrowsCount") // One refusal per way a sealed secret can be lost.
+    @Suppress("ThrowsCount") // One reason per way the sealed file can fail to open.
     fun unseal(name: String): ByteArray? {
         val f = file(name)
-        if (!f.exists()) return null
+        if (!f.existsOrThrow(Reason.ENCRYPTION_KEY_UNAVAILABLE)) return null
         val bytes = try {
             f.readBytes()
         } catch (e: IOException) {
-            throw CustodyLostException(CustodyLostException.Reason.SECRET_UNREADABLE, "cannot read ${f.name}", e)
+            throw CustodyLostException(Reason.ENCRYPTION_KEY_UNAVAILABLE, "cannot read ${f.name}", e)
         }
         val (iv, ct) = SealedFrame.decodeOrNull(bytes)
+            ?: throw CustodyLostException(Reason.ENCRYPTION_KEY_CORRUPT, "${f.name} is not a sealed frame")
+        val key = keystore { wrapKeys.load(wrapAlias(profile, name)) }
             ?: throw CustodyLostException(
-                CustodyLostException.Reason.SECRET_UNREADABLE,
-                "${f.name} is not a sealed frame",
-            )
-        val key = wrapKeys.load(wrapAlias(profile, name))
-            ?: throw CustodyLostException(
-                CustodyLostException.Reason.SECRET_WRAP_KEY_MISSING,
+                Reason.ENCRYPTION_WRAP_KEY_MISSING,
                 "${f.name} is sealed, but its wrapping key is not in the keystore",
             )
-        return Cipher.getInstance(TRANSFORMATION).run {
+        return decrypt(f, key, iv, ct)
+    }
+
+    @Suppress("ThrowsCount") // One reason per way the keystore can refuse.
+    private fun decrypt(f: File, key: javax.crypto.SecretKey, iv: ByteArray, ct: ByteArray): ByteArray = try {
+        Cipher.getInstance(TRANSFORMATION).run {
             init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(GCM_TAG_BITS, iv))
             doFinal(ct)
         }
+    } catch (e: AEADBadTagException) {
+        throw CustodyLostException(
+            Reason.ENCRYPTION_KEY_UNDECRYPTABLE,
+            "${f.name} does not open with its wrapping key",
+            e,
+        )
+    } catch (e: InvalidKeyException) {
+        // Includes KeyPermanentlyInvalidatedException.
+        throw CustodyLostException(Reason.ENCRYPTION_KEY_UNDECRYPTABLE, "the wrapping key of ${f.name} is unusable", e)
+    } catch (e: InvalidAlgorithmParameterException) {
+        throw CustodyLostException(Reason.ENCRYPTION_KEY_CORRUPT, "${f.name} carries an unusable IV", e)
+    } catch (e: GeneralSecurityException) {
+        throw CustodyLostException(Reason.ENCRYPTION_KEY_UNAVAILABLE, "the keystore failed to open ${f.name}", e)
+    } catch (e: ProviderException) {
+        throw CustodyLostException(Reason.ENCRYPTION_KEY_UNAVAILABLE, "the keystore failed to open ${f.name}", e)
     }
 
-    /** Delete [name]'s sealed file and its wrapping key: the secret is gone for good. */
+    /**
+     * Delete [name]'s sealed file, then its wrapping key: the secret is gone for good. Throws
+     * [IOException] when either could not be removed; calling it again finishes the job.
+     */
     fun delete(name: String) = custody.locked {
-        file(name).delete()
-        runCatching { wrapKeys.delete(wrapAlias(profile, name)) }
-        Unit
+        val f = file(name)
+        Files.deleteIfExists(f.toPath()) // throws when the file is there but cannot be removed
+        try {
+            wrapKeys.delete(wrapAlias(profile, name))
+        } catch (e: GeneralSecurityException) {
+            throw IOException("could not delete the wrapping key of ${f.name}", e)
+        }
     }
 
     private fun file(name: String): File = secretFile(filesDir, profile, name)
 
-    internal companion object {
+    companion object {
         const val TRANSFORMATION = "AES/GCM/NoPadding"
         const val GCM_TAG_BITS = 128
 
@@ -100,6 +130,17 @@ class SealedSecretStore internal constructor(
         /** The sealed file: the profile's state dir; the signing-key alias is irrelevant to its path. */
         fun secretFile(filesDir: File, profile: CustodyProfile, name: String): File =
             DeviceStateFiles(filesDir, profile).secretFile(name)
+
+        /** A keystore lookup; any failure of the keystore itself is retryable, not a loss. */
+        private inline fun <T> keystore(block: () -> T): T = try {
+            block()
+        } catch (e: GeneralSecurityException) {
+            throw CustodyLostException(Reason.ENCRYPTION_KEY_UNAVAILABLE, "the keystore could not be read", e)
+        } catch (e: ProviderException) {
+            throw CustodyLostException(Reason.ENCRYPTION_KEY_UNAVAILABLE, "the keystore could not be read", e)
+        } catch (e: IOException) {
+            throw CustodyLostException(Reason.ENCRYPTION_KEY_UNAVAILABLE, "the keystore could not be read", e)
+        }
     }
 }
 

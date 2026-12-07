@@ -59,7 +59,6 @@ class InstalledKeyringTest(private val profile: CustodyProfile) {
         assertEquals(File(filesDir, "${profile.stateDir}/secret.enc"), file)
         assertArrayEquals(installed.sealedSecret, file.readBytes())
         assertEquals(profile.secretWrapPrefix + "enc", SealedSecretStore.wrapAlias(profile, DeviceKeyring.ENC_SECRET))
-        assertTrue(SealedSecretStore(FilesContext(filesDir), profile).exists(DeviceKeyring.ENC_SECRET))
     }
 
     @Test

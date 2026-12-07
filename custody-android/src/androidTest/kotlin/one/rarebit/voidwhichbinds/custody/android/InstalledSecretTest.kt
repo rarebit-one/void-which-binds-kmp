@@ -8,6 +8,8 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import one.rarebit.voidwhichbinds.DeviceIdentity
 import one.rarebit.voidwhichbinds.KeyRef
+import one.rarebit.voidwhichbinds.MembershipOp
+import one.rarebit.voidwhichbinds.UserIdentity
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -75,6 +77,8 @@ class InstalledSecretTest {
         return sealed
     }
 
+    private fun store(p: CustodyProfile) = SealedSecretStore(context, p, WrapKeys.Android)
+
     private fun secretFile(p: CustodyProfile) = File(File(context.filesDir, p.stateDir), "secret.enc")
     private fun seedFile(p: CustodyProfile) = File(File(context.filesDir, "void-which-binds"), "${p.deviceAlias}.key")
 
@@ -99,15 +103,16 @@ class InstalledSecretTest {
         val sealed = sealAsInstalledBuild(p.stateDir, "${p.secretWrapPrefix}enc")
         secretFile(other).apply { parentFile!!.mkdirs() }.writeBytes(sealed)
 
-        assertArrayEquals(secret, SealedSecretStore(context, p).unseal("enc"))
-        val e = assertThrows(CustodyLostException::class.java) { SealedSecretStore(context, other).unseal("enc") }
-        assertEquals(CustodyLostException.Reason.SECRET_WRAP_KEY_MISSING, e.reason)
+        assertArrayEquals(secret, store(p).unseal("enc"))
+        val keystore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        assertNull(keystore.getKey("${other.secretWrapPrefix}enc", null))
+        val missing = assertThrows(CustodyLostException::class.java) { store(other).unseal("enc") }
+        assertEquals(CustodyLostException.Reason.ENCRYPTION_WRAP_KEY_MISSING, missing.reason)
+        // The other app's own wrapping key exists, and must not open this frame.
+        aesKey("${other.secretWrapPrefix}enc")
+        val refused = assertThrows(CustodyLostException::class.java) { store(other).unseal("enc") }
+        assertEquals(CustodyLostException.Reason.ENCRYPTION_KEY_UNDECRYPTABLE, refused.reason)
         assertArrayEquals(sealed, secretFile(other).readBytes())
-        assertNull(
-            KeyStore.getInstance("AndroidKeyStore").apply {
-                load(null)
-            }.getKey("${other.secretWrapPrefix}enc", null),
-        )
     }
 
     @Test
@@ -127,25 +132,38 @@ class InstalledSecretTest {
     @Test
     fun aSecretSealedByTheLibraryOpensAgain() {
         for (p in profiles) {
-            val store = SealedSecretStore(context, p)
-            store.seal("enc", secret)
-            assertArrayEquals(secret, SealedSecretStore(context, p).unseal("enc"))
+            store(p).sealNew("enc", secret)
+            assertArrayEquals(secret, store(p).unseal("enc"))
         }
     }
 
     @Test
     fun anInstalledDeviceOpensAndNothingIsReplaced() {
         for (p in profiles) {
-            val devicePub = ByteArray(32) { (0x10 + it).toByte() }
+            val user = UserIdentity.create()
+            val devicePub = UserIdentity.create().userPublicKey
             val seed = len(32) + devicePub + frame(aesKey("void-which-binds.wrap.${p.deviceAlias}"), ByteArray(32))
             seedFile(p).apply { parentFile!!.mkdirs() }.writeBytes(seed)
             val enc = DeviceIdentity.generateEncryptionKey()
             val sealed = sealAsInstalledBuild(p.stateDir, "${p.secretWrapPrefix}enc", enc.privateKey)
             File(File(context.filesDir, p.stateDir), "enc.${p.deviceAlias}.pub").writeBytes(enc.publicKey)
+            val cert = MembershipOp.sign(
+                user.signer(),
+                user.userPublicKey,
+                user.userId.render(),
+                MembershipOp.Kind.ADD,
+                KeyRef.ed25519(devicePub).render(),
+                KeyRef.x25519(enc.publicKey).render(),
+                emptyList(),
+                issuedAt = 1_800_000_000,
+            )
+            File(File(context.filesDir, p.stateDir), "cert.${p.deviceAlias}.token").writeText("$cert\n")
 
             val info = checkNotNull(DeviceKeyring(context, BiometricGate.None, p).peek())
             assertEquals(KeyRef.ed25519(devicePub).render(), info.deviceKey)
             assertEquals(KeyRef.x25519(enc.publicKey).render(), info.deviceEncKey)
+            assertEquals("the installed admission still counts", cert, info.certToken)
+            assertEquals(user.userId.render(), info.userId)
             assertArrayEquals("the sealed seed is untouched", seed, seedFile(p).readBytes())
             assertArrayEquals("the sealed secret is untouched", sealed, secretFile(p).readBytes())
         }

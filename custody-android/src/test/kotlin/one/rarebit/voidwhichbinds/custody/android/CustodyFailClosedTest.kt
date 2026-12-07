@@ -66,8 +66,8 @@ class CustodyFailClosedTest(private val profile: CustodyProfile) {
         val phone = Phone(dir)
         val installed = phone.install()
         phone.wrapKeys.delete(phone.encWrapAlias)
-        phone.assertLostEverywhere(installed, Reason.SECRET_WRAP_KEY_MISSING)
-        phone.assertLost(installed, Reason.SECRET_WRAP_KEY_MISSING) { it.encryptionKey() }
+        phone.assertLostEverywhere(installed, Reason.ENCRYPTION_WRAP_KEY_MISSING)
+        phone.assertLost(installed, Reason.ENCRYPTION_WRAP_KEY_MISSING) { it.encryptionKey() }
     }
 
     @Test
@@ -75,8 +75,8 @@ class CustodyFailClosedTest(private val profile: CustodyProfile) {
         val phone = Phone(dir)
         val installed = phone.install()
         installed.secretFile.writeBytes(installed.sealedSecret.copyOf(7))
-        phone.assertLostEverywhere(installed, Reason.SECRET_UNREADABLE)
-        phone.assertLost(installed, Reason.SECRET_UNREADABLE) { it.encryptionKey() }
+        phone.assertLostEverywhere(installed, Reason.ENCRYPTION_KEY_CORRUPT)
+        phone.assertLost(installed, Reason.ENCRYPTION_KEY_CORRUPT) { it.encryptionKey() }
     }
 
     @Test
@@ -86,7 +86,8 @@ class CustodyFailClosedTest(private val profile: CustodyProfile) {
         installed.secretFile.setReadable(false)
         assumeFalse("running as a user who reads anything", installed.secretFile.canRead())
         val e = assertThrows(CustodyLostException::class.java) { phone.keyring().encryptionKey() }
-        assertEquals(Reason.SECRET_UNREADABLE, e.reason)
+        assertEquals(Reason.ENCRYPTION_KEY_UNAVAILABLE, e.reason)
+        assertTrue("an I/O error is retryable, never a reason to reset", e.retryable)
         installed.secretFile.setReadable(true)
         assertArrayEquals("the sealed secret is untouched", installed.sealedSecret, installed.secretFile.readBytes())
         assertArrayEquals(installed.encPub, installed.encPubFile.readBytes())
@@ -100,9 +101,9 @@ class CustodyFailClosedTest(private val profile: CustodyProfile) {
         val phone = Phone(dir)
         val installed = phone.install()
         installed.secretFile.delete()
-        phone.assertLost(installed, Reason.SECRET_MISSING) { it.encryptionKey() }
+        phone.assertLost(installed, Reason.ENCRYPTION_KEY_MISSING) { it.encryptionKey() }
         installed.certFile.delete()
-        phone.assertLost(installed, Reason.SECRET_MISSING) { it.encryptionKey() }
+        phone.assertLost(installed, Reason.ENCRYPTION_KEY_MISSING) { it.encryptionKey() }
     }
 
     @Test
@@ -111,7 +112,7 @@ class CustodyFailClosedTest(private val profile: CustodyProfile) {
         val installed = phone.install()
         installed.secretFile.delete()
         installed.encPubFile.delete()
-        phone.assertLostEverywhere(installed, Reason.SECRET_MISSING)
+        phone.assertLostEverywhere(installed, Reason.ENCRYPTION_KEY_MISSING)
     }
 
     // ── S1: the signing key ───────────────────────────────────────────────────────────────
@@ -127,12 +128,12 @@ class CustodyFailClosedTest(private val profile: CustodyProfile) {
     }
 
     @Test
-    fun anUnreadableSealedSeedIsCustodyLost() = withFilesDir { dir ->
+    fun aCorruptSealedSeedIsCustodyLost() = withFilesDir { dir ->
         val phone = Phone(dir)
         val installed = phone.install()
         installed.seedFile.writeBytes(byteArrayOf(0, 0, 0, 32, 1, 2))
-        phone.assertLostEverywhere(installed, Reason.SIGNING_KEY_UNREADABLE)
-        phone.assertLost(installed, Reason.SIGNING_KEY_UNREADABLE) { it.keyStore() }
+        phone.assertLostEverywhere(installed, Reason.SIGNING_KEY_CORRUPT)
+        phone.assertLost(installed, Reason.SIGNING_KEY_CORRUPT) { it.keyStore() }
     }
 
     @Test
@@ -287,7 +288,7 @@ class CustodyFailClosedTest(private val profile: CustodyProfile) {
     // ── S2: writes are atomic ─────────────────────────────────────────────────────────────
 
     @Test
-    fun aCrashMidWriteLeavesTheOldStateIntact() = withFilesDir { dir ->
+    fun strayTempFilesFromACrashedWriteAreIgnored() = withFilesDir { dir ->
         val phone = Phone(dir)
         val installed = phone.install()
         // What a crash inside writeAtomically leaves: a partial temp file beside each target.
@@ -327,7 +328,7 @@ class CustodyFailClosedTest(private val profile: CustodyProfile) {
         assertArrayEquals(secret, SealedSecretStore(context, profile, wrapKeys).unseal("enc"))
         val e =
             assertThrows(CustodyLostException::class.java) { SealedSecretStore(context, other, wrapKeys).unseal("enc") }
-        assertEquals(Reason.SECRET_WRAP_KEY_MISSING, e.reason)
+        assertEquals(Reason.ENCRYPTION_WRAP_KEY_MISSING, e.reason)
         assertArrayEquals(frame, SealedSecretStore.secretFile(dir, other, "enc").readBytes())
     }
 

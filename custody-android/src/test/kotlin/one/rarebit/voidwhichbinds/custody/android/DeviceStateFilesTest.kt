@@ -27,7 +27,7 @@ class DeviceStateFilesTest(private val profile: CustodyProfile) {
         val files = DeviceStateFiles(filesDir, profile)
         assertTrue("the sealed signing key is found", files.isProvisioned())
         assertEquals(installed.cert, files.certToken())
-        assertEquals(setOf(installed.cert, installed.otherOp), files.knownOps().toSet())
+        assertEquals(setOf(installed.cert, installed.otherOp), files.knownOps(own = files.certToken()).toSet())
         assertEquals(installed.recovery, files.recoveryFile().readText())
         assertArrayEquals(installed.encPub, files.encPubFile().readBytes())
         assertArrayEquals(installed.sealedSecret, files.secretFile("enc").readBytes())
@@ -44,7 +44,7 @@ class DeviceStateFilesTest(private val profile: CustodyProfile) {
         assertEquals(File(filesDir, "${profile.stateDir}/secret.enc"), files.secretFile("enc"))
         files.certFile().writeText("admitting.op\n")
         assertEquals("admitting.op", files.certToken())
-        assertEquals(listOf("admitting.op"), files.knownOps())
+        assertEquals(listOf("admitting.op"), files.knownOps(own = files.certToken()))
         assertFalse(File(filesDir, other.stateDir).exists())
     }
 
@@ -59,7 +59,7 @@ class DeviceStateFilesTest(private val profile: CustodyProfile) {
         val files = DeviceStateFiles(filesDir, profile)
         assertFalse(files.isProvisioned())
         assertNull(files.certToken())
-        assertTrue(files.knownOps().isEmpty())
+        assertTrue(files.knownOps(own = files.certToken()).isEmpty())
         assertFalse(files.secretFile("enc").exists())
         assertFalse(files.encPubFile().exists())
     }
@@ -70,15 +70,36 @@ class DeviceStateFilesTest(private val profile: CustodyProfile) {
         val files = DeviceStateFiles(filesDir, profile)
         assertTrue(files.isProvisioned())
         assertNull(files.certToken())
-        assertTrue(files.knownOps().isEmpty())
+        assertTrue(files.knownOps(own = files.certToken()).isEmpty())
+    }
+
+    @Test
+    fun aGen2KeyBesideAGen1LeftoverIsReadyNotEnrolled() = withFilesDir { filesDir ->
+        // What an upgraded gen1 phone holds once the gen2 key is made: the gen1 key, admission and
+        // replica stay where gen1 left them, and none of it is read.
+        File(filesDir, "voidbind").apply { mkdirs() }.resolve("$alias.key").writeText("gen1-sealed-seed")
+        File(filesDir, profile.stateDir.removeSuffix(".vwb")).apply { mkdirs() }.run {
+            resolve("cert.$alias.token").writeText("gen1.op")
+            resolve("ops.$alias.json").writeText("""{"ops":["gen1.op","gen1.other.op"]}""")
+            resolve("recovery.$alias.pub").writeText("x25519:" + "00".repeat(32))
+            resolve("secret.enc").writeBytes(ByteArray(48))
+        }
+        File(filesDir, DeviceStateFiles.LIBRARY_KEY_DIR).apply { mkdirs() }.resolve("$alias.key").writeText("gen2")
+        val files = DeviceStateFiles(filesDir, profile)
+        assertTrue(files.isProvisioned())
+        assertNull(files.certToken())
+        assertNull(files.recovery())
+        assertTrue(files.knownOps(own = files.certToken()).isEmpty())
+        assertFalse(files.secretFile("enc").exists())
+        assertFalse(File(filesDir, profile.stateDir).list().orEmpty().any { it.startsWith("cert.") })
     }
 
     @Test
     fun savingTheReplicaKeepsTheAdmittingOp() = withFilesDir { filesDir ->
         val installed = InstalledLayout(filesDir, profile.stateDir, alias).plant()
         val files = DeviceStateFiles(filesDir, profile)
-        files.saveOps(listOf("a.newer.op"))
-        assertEquals(setOf(installed.cert, "a.newer.op"), files.knownOps().toSet())
+        files.saveOps(listOf("a.newer.op"), own = files.certToken())
+        assertEquals(setOf(installed.cert, "a.newer.op"), files.knownOps(own = files.certToken()).toSet())
     }
 
     companion object {
