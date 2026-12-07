@@ -138,7 +138,10 @@ group = "one.rarebit.voidwhichbinds"
 // exactly as its enrolled phones have them. The client's own changes since 0.12.0: the push-wake
 // registration carries a possession proof and the device's ops (#126, breaking for NotifyClient
 // callers), the Go-parity fixes (#145; `Cert.deviceEnc` becomes an opaque String) and @Throws on
-// the remaining public throwing APIs (#146).
+// the remaining public throwing APIs (#146). For custody that fails closed (#157):
+// `DeviceIdentity.encryptionKeyOf` recomputes an X25519 public key from its private key, and the
+// Android `DeviceKeyStore` adds `custody`/`open`/`delete`, which never provision, and writes its
+// sealed seed atomically; `getOrCreate` is unchanged.
 version = "0.13.0"
 
 repositories {
