@@ -98,8 +98,10 @@ internal class SealedSecretStore(
     }
 
     /**
-     * A wrapping-key lookup. The keystore reporting the key permanently invalidated is a loss
-     * ([Reason.ENCRYPTION_KEY_UNDECRYPTABLE]); any other failure of the keystore itself is retryable.
+     * A wrapping-key lookup, its failures classified like any other ([classifyKeystoreFailure]).
+     * On Android 13–16 a failed `KeyStore.getKey` is an `UnrecoverableKeyException` whose cause is
+     * either dropped (retryable) or keystore2's `KeyStoreException`, of which only
+     * `ERROR_KEY_CORRUPTED` is a loss.
      */
     private inline fun <T> lookup(f: File, block: () -> T): T = try {
         block()

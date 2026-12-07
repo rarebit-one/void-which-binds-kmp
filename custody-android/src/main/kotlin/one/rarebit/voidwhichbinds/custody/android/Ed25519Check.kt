@@ -15,8 +15,21 @@ import one.rarebit.voidwhichbinds.MembershipOp
 internal object Ed25519Check {
     @Volatile private var works = false
 
-    fun platformVerifies(): Boolean =
-        works || runCatching { MembershipOp.verify(VECTOR) }.isSuccess.also { if (it) works = true }
+    fun platformVerifies(): Boolean = works || vectorVerifies().also { if (it) works = true }
+
+    /**
+     * Only a signature that does not verify counts against the platform: any other refusal of the
+     * vector (a stricter op check in a later release) says nothing about the platform's Ed25519.
+     */
+    @Suppress("TooGenericExceptionCaught")
+    private fun vectorVerifies(): Boolean = try {
+        MembershipOp.verify(VECTOR)
+        true
+    } catch (e: MembershipOp.OpException) {
+        e.failure != MembershipOp.Failure.BAD_SIGNATURE
+    } catch (_: Exception) {
+        false
+    }
 
     /** A genesis-signed add op (no secret involved): only its signature matters here. */
     const val VECTOR =

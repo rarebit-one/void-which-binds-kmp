@@ -19,8 +19,12 @@ import java.security.ProviderException
 /** The honest hardware tier of the device signing key's wrapping key (never over-stated). */
 enum class KeyTier { STRONGBOX, TEE, SOFTWARE }
 
-/** What this device holds, for the enrol screen and the read-only banner. */
-data class DeviceKeyInfo(
+/**
+ * What this device holds, for the enrol screen and the read-only banner. A plain class (not a data
+ * class), so fields can be added without breaking binary compatibility; [toString] leaves out the
+ * credential token and the replica.
+ */
+class DeviceKeyInfo(
     /** `ed25519:<hex>` — the key an operator names to authorise this device. */
     val deviceKey: String,
     /** `x25519:<hex>` — the encryption key a pairing add op binds as `denc`. */
@@ -38,6 +42,15 @@ data class DeviceKeyInfo(
     val knownOps: List<String> = emptyList(),
 ) {
     val isEnrolled: Boolean get() = certToken != null
+
+    override fun equals(other: Any?): Boolean = other is DeviceKeyInfo &&
+        deviceKey == other.deviceKey && deviceEncKey == other.deviceEncKey && tier == other.tier &&
+        certToken == other.certToken && userId == other.userId && knownOps == other.knownOps
+
+    override fun hashCode(): Int = listOf(deviceKey, deviceEncKey, tier, certToken, userId, knownOps).hashCode()
+
+    override fun toString(): String = "DeviceKeyInfo(deviceKey=$deviceKey, deviceEncKey=$deviceEncKey, tier=$tier, " +
+        "enrolled=$isEnrolled, userId=$userId)"
 }
 
 /**
@@ -121,6 +134,8 @@ class DeviceKeyring internal constructor(
      * Open (or on a fresh install, provision) the signing key. May prompt for user presence; the
      * prompt is shown with no custody lock held, so other threads' custody calls carry on while it
      * waits. Throws [CustodyLostException] rather than provisioning over a key it cannot open.
+     * Internal: the [DeviceKeyStore] it returns signs without the keyring's failure classification,
+     * so apps sign through [identity], whose signer names every failure.
      *
      * Provisioned with a **1-hour** user-authentication window ([USER_AUTH_VALIDITY_SECONDS], the
      * root library's `setUserAuthenticationParameters` timeout): one biometric authorises this key
@@ -131,7 +146,7 @@ class DeviceKeyring internal constructor(
      * never signs an *authorising* act (it is only ever the joining device in a pairing, mints
      * possession proofs, and enrols), so no separate strict-window alias is needed.
      */
-    fun keyStore(): DeviceKeyStore =
+    internal fun keyStore(): DeviceKeyStore =
         // The gate catches the keystore's demand for authentication outside the lock, prompts,
         // and retries; the retry takes the lock again and re-decides from what is on disk.
         gate.gated("Set up this device", "Confirm it's you to create the device key") {
@@ -178,7 +193,7 @@ class DeviceKeyring internal constructor(
     }
 
     /** The honest tier of the wrapping key backing the signing key. */
-    fun tier(ks: DeviceKeyStore): KeyTier = signing.tier(ks)
+    internal fun tier(ks: DeviceKeyStore): KeyTier = signing.tier(ks)
 
     /**
      * This device's admitting op (the credential token), once paired in: the stored op, but only
@@ -345,7 +360,11 @@ class DeviceKeyring internal constructor(
                 )
             } else {
                 // No key and nothing binding one: a reset (or a first run) is in progress.
-                CustodyLostException(Reason.SIGNING_KEY_UNAVAILABLE, "there is no signing key yet; retry", cause)
+                CustodyLostException(
+                    Reason.SIGNING_KEY_UNAVAILABLE,
+                    "there is no signing key (custody was reset, or is being set up): rebuild the identity and retry",
+                    cause,
+                )
             }
 
             DeviceKeyStore.Custody.WRAP_KEY_MISSING -> CustodyLostException(
@@ -498,7 +517,7 @@ class DeviceKeyring internal constructor(
         const val USER_AUTH_VALIDITY_SECONDS = 60 * 60
 
         /** The sealed-secret name of the X25519 private key (`<stateDir>/secret.enc`). */
-        const val ENC_SECRET = "enc"
+        internal const val ENC_SECRET = "enc"
 
         private const val PROVISION_ATTEMPTS = 3
     }

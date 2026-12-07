@@ -40,10 +40,15 @@ class CustodyRefusalsTest {
         assertEquals(KeystoreVerdict.LOST, verdict(AEADBadTagException("tag")))
         assertEquals(KeystoreVerdict.LOST, verdict(KeyPermanentlyInvalidatedException("invalidated")))
         assertEquals(KeystoreVerdict.LOST, verdict(keystore(KeystoreVerdict.LOST)))
-        // KeyStore.getKey can only surface "permanently invalidated" wrapped.
+        // keystore2 VALUE_CORRUPTED at getKeyEntry: an UnrecoverableKeyException caused by the
+        // platform's KeyStoreException (ERROR_KEY_CORRUPTED).
         assertEquals(
             KeystoreVerdict.LOST,
-            verdict(UnrecoverableKeyException("lookup").apply { initCause(KeyPermanentlyInvalidatedException("x")) }),
+            verdict(
+                UnrecoverableKeyException("Failed to obtain information about key").apply {
+                    initCause(FakeKeyStoreError(KeystoreVerdict.LOST))
+                },
+            ),
         )
         assertEquals(KeystoreVerdict.CORRUPT, verdict(InvalidAlgorithmParameterException("iv")))
     }
@@ -56,6 +61,10 @@ class CustodyRefusalsTest {
             InvalidKeyException("anything else"),
             ProviderException("binder died"),
             UnrecoverableKeyException("lookup failed"),
+            // What AndroidKeyStoreSpi.engineGetKey throws for a permanently invalidated key on Android
+            // 13–16: a new exception carrying only the message, the KeyPermanentlyInvalidatedException
+            // dropped. Nothing in it can say "lost", so it is retryable.
+            UnrecoverableKeyException("User changed or deleted their auth credentials"),
             DeviceKeyStoreException("software Ed25519 signing failed", InvalidKeyException("provider")),
             RuntimeException("?"),
         )) {
@@ -95,14 +104,19 @@ class CustodyRefusalsTest {
     }
 
     @Test
-    fun aWrappingKeyLookupIsLostOnlyWhenTheKeystoreSaysPermanentlyInvalidated() = withFilesDir { dir ->
+    fun aWrappingKeyLookupFailureIsLostOnlyForACorruptedKey() = withFilesDir { dir ->
         val phone = Phone(dir)
         val installed = phone.install()
         val before = installed.snapshot()
-        phone.wrapKeys.loadFailure =
-            UnrecoverableKeyException("lookup").apply { initCause(KeyPermanentlyInvalidatedException("x")) }
+        // The shapes AndroidKeyStoreSpi.engineGetKey really throws on Android 13–16.
+        phone.wrapKeys.loadFailure = UnrecoverableKeyException("Failed to obtain information about key")
+            .apply { initCause(FakeKeyStoreError(KeystoreVerdict.LOST)) } // keystore2 VALUE_CORRUPTED
         assertEquals(Reason.ENCRYPTION_KEY_UNDECRYPTABLE, lost { phone.keyring().encryptionKey() }.reason)
         for (e in listOf(
+            UnrecoverableKeyException("User changed or deleted their auth credentials"), // cause dropped
+            UnrecoverableKeyException("Failed to obtain information about key").apply {
+                initCause(FakeKeyStoreError(KeystoreVerdict.RETRY))
+            },
             keystore(KeystoreVerdict.RETRY),
             UserNotAuthenticatedException("locked"),
             ProviderException("busy"),
@@ -114,6 +128,43 @@ class CustodyRefusalsTest {
             }
         }
         assertEquals(before, installed.snapshot())
+    }
+
+    @Test
+    fun aMalformedAdmissionFileReadsAsNotEnrolledNeverUnavailable() = withFilesDir { dir ->
+        // Every prefix of a real admission, and some garbage: never a valid op, never a platform
+        // failure. Ed25519 verifies here, so each must read as simply not enrolled.
+        val phone = Phone(dir)
+        val installed = phone.install()
+        val garbage = listOf("", ".", "..", "not-a-token", "a.b.c", "\u0000\u0001", "{}.{}", "eyJ9.AAAA")
+        for (cert in (1 until installed.cert.length).map { installed.cert.substring(0, it) } + garbage) {
+            installed.certFile.writeText(cert)
+            assertNull("prefix of length ${cert.length}", phone.keyring().certToken())
+        }
+        installed.certFile.writeText(installed.cert)
+        assertEquals(installed.cert, phone.keyring().certToken())
+    }
+
+    @Test
+    fun aStateDirHoldsOneDevice() = withFilesDir { dir ->
+        val other = CustodyProfile("other", profile.stateDir, "other.authorising", "other.wrap.", "other", "Other")
+        DeviceKeyring(FilesContext(dir), BiometricGate.None, profile, FakeSigningKeys(dir), FakeWrapKeys())
+        assertThrows(IllegalArgumentException::class.java) {
+            DeviceKeyring(FilesContext(dir), BiometricGate.None, other, FakeSigningKeys(dir), FakeWrapKeys())
+        }
+        Unit
+    }
+
+    @Test
+    fun deviceKeyInfoComparesByValueAndPrintsNoCredential() {
+        fun info(cert: String?) =
+            DeviceKeyInfo("ed25519:aa", "x25519:bb", KeyTier.TEE, cert, "ed25519:cc", listOf("op"))
+        assertEquals(info("token.secret"), info("token.secret"))
+        assertEquals(info("token.secret").hashCode(), info("token.secret").hashCode())
+        assertFalse(info("token.secret") == info(null))
+        val printed = info("token.secret").toString()
+        assertFalse(printed, "token.secret" in printed)
+        assertTrue(printed, "enrolled=true" in printed)
     }
 
     @Test

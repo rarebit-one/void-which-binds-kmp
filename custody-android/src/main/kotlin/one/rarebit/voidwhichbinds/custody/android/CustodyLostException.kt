@@ -23,7 +23,7 @@ package one.rarebit.voidwhichbinds.custody.android
  *
  * Match on [reason] with an `else` branch, or on [retryable]: a later release may add a reason.
  */
-class CustodyLostException(val reason: Reason, message: String, cause: Throwable? = null) :
+class CustodyLostException internal constructor(val reason: Reason, message: String, cause: Throwable? = null) :
     Exception("device custody ${if (reason.retryable) "unavailable" else "lost"} ($reason): $message", cause) {
 
     /** True when retrying may succeed and a reset must not be offered. */

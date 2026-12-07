@@ -73,16 +73,16 @@ app's state is on the phone but a key cannot be used, every call that needs it t
 | `ENCRYPTION_KEY_UNAVAILABLE` | yes | The same for the X25519 key. |
 | `STATE_UNAVAILABLE` | yes | The admission, replica or recovery recipient could not be read or checked right now, including on a platform that cannot verify Ed25519 at all. |
 | `SIGNING_KEY_MISSING` | no | An admission, but no sealed signing key. |
-| `SIGNING_WRAP_KEY_MISSING` | no | The sealed signing key, but not its keystore wrapping key (app data restored onto another phone, a wiped keystore). |
+| `SIGNING_WRAP_KEY_MISSING` | no | The sealed signing key, but not its keystore wrapping key: app data restored onto another phone, a wiped keystore, or a removed lock screen (keystore2 deletes auth-bound keys then). |
 | `SIGNING_KEY_CORRUPT` | no | A sealed signing key file that is not a sealed key. |
-| `SIGNING_KEY_UNDECRYPTABLE` | no | The keystore refuses the sealed signing key for good: `KeyPermanentlyInvalidatedException` (for example the lock screen was removed), a keystore `ERROR_KEY_CORRUPTED`, or a failed GCM tag. Raised when signing. A plain "Keystore operation failed" is retryable, not this. |
+| `SIGNING_KEY_UNDECRYPTABLE` | no | The keystore refuses the sealed signing key for good when signing: `KeyPermanentlyInvalidatedException`, a keystore `ERROR_KEY_CORRUPTED`, or a failed GCM tag. A plain "Keystore operation failed" is retryable, not this. |
 | `ENCRYPTION_KEY_MISSING` | no | The X25519 public key or an admission, but no sealed secret. |
 | `ENCRYPTION_WRAP_KEY_MISSING` | no | The sealed X25519 key, but not its wrapping key. |
 | `ENCRYPTION_KEY_CORRUPT` | no | A sealed X25519 key file that is not a frame. |
-| `ENCRYPTION_KEY_UNDECRYPTABLE` | no | The keystore refuses the sealed X25519 key for good: a failed GCM tag (a tampered frame, a wrapping key that does not match), a key reported permanently invalidated, or `ERROR_KEY_CORRUPTED`. |
+| `ENCRYPTION_KEY_UNDECRYPTABLE` | no | The keystore refuses the sealed X25519 key for good: a failed GCM tag (a tampered frame, a wrapping key that does not match), `KeyPermanentlyInvalidatedException`, or `ERROR_KEY_CORRUPTED`. |
 | `ENCRYPTION_KEY_MISMATCH` | no | A stored X25519 public key that is not the sealed private key's. |
 
-`peek()`, `info()`, `keyStore()`, `encryptionKey()`, `identity()` and its signer, `certToken()`,
+`peek()`, `info()`, `encryptionKey()`, `identity()` and its signer, `certToken()`,
 `userId()`, `knownOps()`, `saveOps()`, `saveAdmission()` and `recoveryRecipient()` can all throw
 it. Match on `reason` with an `else` branch, or on `retryable`: a later release may add a reason.
 
@@ -93,6 +93,14 @@ it. Match on `reason` with an `else` branch, or on `retryable`: a later release 
   - **The bounded way out:** if the same retryable failure persists across at least 3 app starts
     and for longer than 24 hours, the app may offer an advanced "reset this device" option, behind
     an explicit confirmation that the device will have to pair in again. Never reset automatically.
+  - Some permanent keystore states are only reported as retryable, because the platform's public
+    API cannot tell them from a busy one: a corrupt KeyMint key blob arrives as the same flagless
+    `ERROR_KEYMINT_FAILURE` as "too many operations". The bounded way out is how such a device
+    recovers.
+  - A keystore that keeps demanding authentication after a successful prompt (a persistent
+    "locked" or "not authenticated") surfaces as `AuthenticationRequiredException`, not as this
+    exception, so the way out above does not count it. Keystore2 deletes such keys instead, so it
+    is not expected; if an app sees it persist, the same bounded, confirmed reset applies.
 - **Not retryable:** tell the user this phone's device key is gone and offer to set the device up
   again. Only on their choice call **`DeviceKeyring.resetCustody()`**, the one call that deletes or
   replaces a key. It removes both sealed keys with their wrapping keys, then the admission, the

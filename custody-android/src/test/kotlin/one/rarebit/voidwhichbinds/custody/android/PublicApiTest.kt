@@ -4,15 +4,26 @@ import org.junit.Assert.fail
 import org.junit.Test
 import java.io.File
 import java.util.zip.ZipFile
+import kotlin.metadata.ClassKind
 import kotlin.metadata.KmClass
 import kotlin.metadata.KmClassifier
 import kotlin.metadata.KmConstructor
 import kotlin.metadata.KmFunction
 import kotlin.metadata.KmProperty
+import kotlin.metadata.KmType
+import kotlin.metadata.KmValueParameter
+import kotlin.metadata.Modality
 import kotlin.metadata.Visibility
+import kotlin.metadata.declaresDefaultValue
+import kotlin.metadata.isConst
+import kotlin.metadata.isData
+import kotlin.metadata.isFunInterface
+import kotlin.metadata.isNullable
+import kotlin.metadata.isVar
 import kotlin.metadata.jvm.KotlinClassMetadata
-import kotlin.metadata.jvm.getterSignature
 import kotlin.metadata.jvm.signature
+import kotlin.metadata.kind
+import kotlin.metadata.modality
 import kotlin.metadata.visibility
 
 /**
@@ -55,10 +66,10 @@ class PublicApiTest {
             val cls = Class.forName(name, false, javaClass.classLoader)
             val meta = cls.getAnnotation(Metadata::class.java) ?: continue
             when (val km = KotlinClassMetadata.readLenient(meta)) {
-                is KotlinClassMetadata.Class -> if (isPublic(cls, km.kmClass)) lines += describe(km.kmClass)
+                is KotlinClassMetadata.Class -> if (isPublic(cls, km.kmClass)) lines += describe(cls, km.kmClass)
 
                 is KotlinClassMetadata.FileFacade -> {
-                    val members = members(km.kmPackage.functions, km.kmPackage.properties)
+                    val members = members(km.kmPackage.functions, km.kmPackage.properties, cls)
                     if (members.isNotEmpty()) lines += listOf("file ${cls.simpleName}") + members
                 }
 
@@ -75,25 +86,70 @@ class PublicApiTest {
     private fun kmClassOf(cls: Class<*>): KmClass? = cls.getAnnotation(Metadata::class.java)
         ?.let { (KotlinClassMetadata.readLenient(it) as? KotlinClassMetadata.Class)?.kmClass }
 
-    private fun describe(km: KmClass): List<String> {
-        val header = "class ${km.name.replace('/', '.')}" +
-            km.supertypes.mapNotNull { (it.classifier as? KmClassifier.Class)?.name?.replace('/', '.') }
-                .filter { it != "kotlin.Any" }.joinToString(", ", prefix = " : ").removeSuffix(" : ")
+    private fun describe(cls: Class<*>, km: KmClass): List<String> {
+        val kind = when (km.kind) {
+            ClassKind.INTERFACE -> if (km.isFunInterface) "fun interface" else "interface"
+
+            ClassKind.ENUM_CLASS -> "enum class"
+
+            ClassKind.OBJECT -> "object"
+
+            ClassKind.COMPANION_OBJECT -> "companion object"
+
+            ClassKind.ANNOTATION_CLASS -> "annotation class"
+
+            else -> listOfNotNull(
+                km.modality.takeIf { it != Modality.FINAL }?.name?.lowercase(),
+                "data".takeIf { km.isData },
+                "class",
+            ).joinToString(" ")
+        }
+        val supers = km.supertypes.map(::render).filter { it != "kotlin/Any" }
+        val header =
+            "$kind ${km.name}" + supers.joinToString(", ", prefix = " : ").takeIf { supers.isNotEmpty() }.orEmpty()
         val ctors = km.constructors.filter { it.visibility == Visibility.PUBLIC }.map { "  ${ctor(it)}" }.sorted()
         val enumEntries = km.kmEnumEntries.map { "  entry ${it.name}" }
-        return listOf(header) + ctors + enumEntries + members(km.functions, km.properties)
+        return listOf(header) + ctors + enumEntries + members(km.functions, km.properties, cls)
     }
 
-    private fun ctor(c: KmConstructor) = "constructor ${c.signature?.descriptor}"
+    private fun ctor(c: KmConstructor) = "constructor(${params(c.valueParameters)})  [${c.signature?.descriptor}]"
 
-    private fun members(functions: List<KmFunction>, properties: List<KmProperty>): List<String> = (
-        functions.filter {
-            it.visibility == Visibility.PUBLIC
-        }.map { "  fun ${it.name}${it.signature?.descriptor}" } +
-            properties.filter {
-                it.visibility == Visibility.PUBLIC
-            }.map { "  val ${it.name} ${it.getterSignature?.descriptor}" }
+    private fun params(ps: List<KmValueParameter>) =
+        ps.joinToString { "${it.name}: ${render(it.type)}${if (it.declaresDefaultValue) " = ..." else ""}" }
+
+    /** A Kotlin type as declared: classifier, arguments, and `?` when nullable. */
+    private fun render(t: KmType): String {
+        val name = when (val c = t.classifier) {
+            is KmClassifier.Class -> c.name
+            is KmClassifier.TypeAlias -> c.name
+            is KmClassifier.TypeParameter -> "T${c.id}"
+        }
+        val args = t.arguments.joinToString(", ") { a -> a.type?.let(::render) ?: "*" }
+        return name + (if (args.isEmpty()) "" else "<$args>") + (if (t.isNullable) "?" else "")
+    }
+
+    private fun members(functions: List<KmFunction>, properties: List<KmProperty>, owner: Class<*>): List<String> = (
+        functions.filter { it.visibility == Visibility.PUBLIC }.map {
+            "  fun ${it.name}(${params(it.valueParameters)}): ${render(it.returnType)}  [${it.signature?.descriptor}]"
+        } +
+            properties.filter { it.visibility == Visibility.PUBLIC }.map {
+                val keyword = if (it.isConst) {
+                    "const val"
+                } else if (it.isVar) {
+                    "var"
+                } else {
+                    "val"
+                }
+                val value = if (it.isConst) " = ${constValue(owner, it.name)}" else ""
+                "  $keyword ${it.name}: ${render(it.returnType)}$value"
+            }
         ).sorted()
+
+    /** A const's value: on its own class, or (for a companion's) on the class that holds the companion. */
+    private fun constValue(owner: Class<*>, name: String): String =
+        listOfNotNull(owner, owner.enclosingClass).firstNotNullOfOrNull { c ->
+            runCatching { c.getDeclaredField(name).apply { isAccessible = true }.get(null) }.getOrNull()
+        }.let { if (it is String) "\"$it\"" else it.toString() }
 
     /** Every class in [pkg] among the module's compiled classes (a directory or a jar). */
     private fun classNames(pkg: String): List<String> {

@@ -80,11 +80,21 @@ internal class ProfileCustody private constructor(val lock: Any) {
         private val locks = ConcurrentHashMap<String, Any>()
         private val byDir = ConcurrentHashMap<String, ProfileCustody>()
 
+        private val aliasOfDir = ConcurrentHashMap<String, String>()
+
+        /**
+         * One state dir holds one device: its sealed X25519 key is named for the dir alone, so a
+         * second profile with the same dir but another signing alias is refused rather than allowed
+         * to share (and reset) that key.
+         */
         fun of(filesDir: File, profile: CustodyProfile): ProfileCustody {
             val lock = locks.computeIfAbsent(filesDir.absolutePath) { Any() }
-            // Keyed by state dir AND signing alias, so two profiles sharing a dir never share keys.
-            val key = File(filesDir, profile.stateDir).absolutePath + "\u0000" + profile.deviceAlias
-            return byDir.computeIfAbsent(key) { ProfileCustody(lock) }
+            val dir = File(filesDir, profile.stateDir).absolutePath
+            val alias = aliasOfDir.putIfAbsent(dir, profile.deviceAlias) ?: profile.deviceAlias
+            require(alias == profile.deviceAlias) {
+                "state dir '${profile.stateDir}' already holds the device '$alias', not '${profile.deviceAlias}'"
+            }
+            return byDir.computeIfAbsent(dir) { ProfileCustody(lock) }
         }
     }
 }
