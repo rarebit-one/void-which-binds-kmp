@@ -111,9 +111,12 @@ fun com.android.build.api.dsl.VariantDimension.endpointFields(e: Endpoints) {
 
 android {
     namespace = "one.rarebit.cruciform"
-    // 37 for the androidx libraries that require it to compile against; targetSdk (below) is
-    // what sets the platform behaviour the app opts into, and it stays 35.
-    compileSdk = 37
+    // 37.1 (API 37 plus AGP 9's minor API level) for the androidx libraries that require it to
+    // compile against: Compose 1.13 AARs need 37.1. targetSdk (below) is what sets the platform
+    // behaviour the app opts into, and it stays 35.
+    compileSdk {
+        version = release(37) { minorApiLevel = 1 }
+    }
 
     defaultConfig {
         applicationId = "one.rarebit.cruciform"
