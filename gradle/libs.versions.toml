@@ -29,7 +29,7 @@ androidx-biometric = "1.4.0"
 androidx-fragment = "1.9.2"
 camerax = "1.7.0"
 mlkit-barcode = "17.3.0"
-zxing = "3.5.4"
+zxing = "3.6.0"
 okhttp = "5.5.1"
 junit = "4.13.2"
 # Lint. detekt 1.23.8 is built against Kotlin 2.0.21; its own `detekt` classpath is
